@@ -356,6 +356,158 @@ app.post('/api/okf/verify/:id', authenticate, requireRole('admin'), async (req, 
   }
 });
 
+// Write OKF document (human or API)
+app.post('/api/okf', authenticate, requireRole('admin'), async (req, res) => {
+  try {
+    const { title, type, content, projectId, nodeId, tags } = req.body;
+    if (!title || !type || !content) return res.status(400).json({ error: 'title, type, content required' });
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const existing = await OKFDocument.findOne({ slug, projectId: projectId || null });
+    const newVersion = existing ? (existing.version || 1) + 1 : 1;
+    const doc = await OKFDocument.findOneAndUpdate(
+      { slug, projectId: projectId || null },
+      { title, slug, type, content, projectId: projectId || null, nodeId: nodeId || null,
+        tags: tags || [], status: 'draft', generated: false, updatedByAgent: false,
+        author: req.user.userId, version: newVersion },
+      { upsert: true, new: true }
+    );
+    res.json(doc);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ── MD WORKSPACE ROUTES ─────────────────────────────────────────────────────
+
+// List md files for a project
+app.get('/api/projects/:id/files', authenticate, async (req, res) => {
+  try {
+    const project = await Project.findById(req.params.id).select('title mdFiles');
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    res.json((project.mdFiles || []).map(f => ({
+      slug: f.slug, filename: f.filename, updatedBy: f.updatedBy,
+      size: f.content?.length || 0, updatedAt: f.updatedAt
+    })));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get one md file
+app.get('/api/projects/:id/files/:slug', authenticate, async (req, res) => {
+  try {
+    const project = await Project.findById(req.params.id).select('mdFiles title');
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const slug = req.params.slug.replace(/\.md$/i, '');
+    const file = (project.mdFiles || []).find(f => f.slug === slug);
+    if (!file) return res.status(404).json({ error: `File '${req.params.slug}' not found` });
+    res.json(file);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Write / upsert an md file
+app.put('/api/projects/:id/files/:slug', authenticate, async (req, res) => {
+  try {
+    const project = await Project.findById(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const slug = req.params.slug.replace(/\.md$/i, '');
+    const filename = slug + '.md';
+    const content = req.body.content || '';
+    const author = req.user.userId;
+    let file = project.mdFiles.find(f => f.slug === slug);
+    if (file) { file.content = content; file.updatedBy = author; }
+    else project.mdFiles.push({ slug, filename, content, createdBy: author, updatedBy: author });
+    await project.save();
+    res.json({ slug, filename, size: content.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Export graph as md (also saves it to workspace)
+app.get('/api/projects/:id/graph.md', authenticate, async (req, res) => {
+  try {
+    const project = await Project.findById(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const nodes = project.nodes || [];
+    const STATUS_ICON = { pending: '⏳', progress: '🔄', done: '✅' };
+    function renderNode(node, depth, allNodes) {
+      const icon = STATUS_ICON[node.status] || '⏳';
+      const skillTag = node.agentAssignment?.skillName ? ` \`[${node.agentAssignment.skillName}]\`` : '';
+      const nodeIdComment = ` <!-- id:${node.id} -->`;
+      let lines = [];
+      if (node.type === 'phase' || node.type === 'milestone') {
+        lines.push(`${'#'.repeat(Math.min(depth, 4))} ${icon} ${node.label}${skillTag}${nodeIdComment}`);
+      } else {
+        lines.push(`${'  '.repeat(Math.max(0, depth - 2))}- [${node.status === 'done' ? 'x' : ' '}] ${node.label}${skillTag}${nodeIdComment}`);
+      }
+      if (node.notes) lines.push(`  > ${node.notes.split('\n').slice(0, 2).join('\n  > ')}`);
+      (node.checklist || []).forEach(c => lines.push(`  ${'  '.repeat(Math.max(0, depth - 2))}- [${c.done ? 'x' : ' '}] ${c.text}`));
+      allNodes.filter(n => n.parentId === node.id).forEach(child => lines.push(renderNode(child, depth + 1, allNodes)));
+      return lines.join('\n');
+    }
+    const roots = nodes.filter(n => !n.parentId);
+    const done = nodes.filter(n => n.status === 'done').length;
+    const progress = Math.round((done / Math.max(nodes.length, 1)) * 100);
+    const header = `# ${project.title}\n\n> ${project.description || 'No description.'}\n\n**Progress:** ${progress}% (${done}/${nodes.length} tasks done)\n\n---\n\n`;
+    const body = roots.map(r => renderNode(r, 1, nodes)).join('\n\n');
+    const md = header + body;
+
+    // Save to workspace
+    let file = project.mdFiles.find(f => f.slug === 'graph');
+    if (file) { file.content = md; file.updatedBy = 'system'; }
+    else project.mdFiles.push({ slug: 'graph', filename: 'graph.md', content: md, createdBy: 'system', updatedBy: 'system' });
+    await project.save();
+
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', `attachment; filename="${project.name}-graph.md"`);
+      res.setHeader('Content-Type', 'text/markdown');
+      return res.send(md);
+    }
+    res.json({ content: md, filename: `${project.name}-graph.md` });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── AGENT REGISTRY ROUTE ────────────────────────────────────────────────────
+
+app.get('/api/agents/registry', authenticate, async (req, res) => {
+  try {
+    const projects = await Project.find({}).select('title name nodes');
+    const agents = [];
+    for (const project of projects) {
+      for (const node of project.nodes) {
+        const aa = node.agentAssignment;
+        if (!aa || aa.mode === 'none') continue;
+        if (req.query.projectId && String(project._id) !== req.query.projectId) continue;
+        if (req.query.status && aa.agentStatus !== req.query.status) continue;
+        agents.push({
+          projectId: project._id,
+          projectTitle: project.title,
+          projectSlug: project.name,
+          nodeId: node.id,
+          nodeLabel: node.label,
+          nodeType: node.type,
+          nodeStatus: node.status,
+          agentMode: aa.mode,
+          agentSkill: aa.skillName,
+          agentStatus: aa.agentStatus,
+          lastOutput: aa.agentOutput,
+          assignedAt: aa.assignedAt
+        });
+      }
+    }
+    res.json(agents);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+
 // ---- MCP SSE Routes ----
 const mcpTransports = new Map();
 

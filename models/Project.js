@@ -15,47 +15,51 @@ const NodeSchema = new mongoose.Schema({
   checklist:  { type: [ChecklistItemSchema], default: [] },
   notes:      { type: String, default: '' },
   collapsed:  { type: Boolean, default: false },
-  assignedTo: { type: String, default: null },          // userId for human assignment
+  assignedTo: { type: String, default: null },
   completedBy:{ type: String, default: null },
 
   // ── Agent Assignment ──────────────────────────────────────────────────────
-  // 'none'     = not assigned to any agent
-  // 'primary'  = assigned to the Primary/Supervisor agent
-  // 'subagent' = assigned to a named subagent skill
   agentAssignment: {
     mode:       { type: String, enum: ['none', 'primary', 'subagent'], default: 'none' },
-    skillName:  { type: String, default: null },     // which skill/subagent handles this
-    agentRunId: { type: String, default: null },     // last run that operated on this node
+    skillName:  { type: String, default: null },
+    agentRunId: { type: String, default: null },
     agentStatus:{ type: String, enum: ['idle', 'queued', 'running', 'done', 'error'], default: 'idle' },
-    agentOutput:{ type: String, default: null },     // last agent output text
+    agentOutput:{ type: String, default: null },
     assignedAt: { type: Date, default: null },
-    autoAssign: { type: Boolean, default: false }    // let Supervisor auto-pick skill
+    autoAssign: { type: Boolean, default: false }
   }
 }, { _id: false });
 
+// ── MD Workspace File ─────────────────────────────────────────────────────────
+// Each project has a virtual workspace of named .md files stored in MongoDB.
+// OpenCode reads/writes these via MCP tools (write_project_file, read_project_file).
+// Vercel-safe: no disk writes needed.
+const MdFileSchema = new mongoose.Schema({
+  slug:      { type: String, required: true },   // e.g. 'requirements', 'notes', 'graph'
+  filename:  { type: String, required: true },   // e.g. 'requirements.md'
+  content:   { type: String, default: '' },
+  createdBy: { type: String, default: 'system' }, // userId or 'opencode'
+  updatedBy: { type: String, default: 'system' }
+}, { _id: false, timestamps: true });
+
 const ProjectSchema = new mongoose.Schema({
-  name:     { type: String, required: true },
-  title:    { type: String, required: true },
-  provider: { type: String, enum: ['gemini', 'groq'], default: 'gemini' },
-  rawText:  { type: String, default: '' },
-  nodes:    { type: [NodeSchema], default: [] },
+  name:        { type: String, required: true },
+  title:       { type: String, required: true },
+  description: { type: String, default: '' },
+  objectives:  { type: [String], default: [] },  // project-level objectives (OKR-style)
+  rawText:     { type: String, default: '' },
+  nodes:       { type: [NodeSchema], default: [] },
+
+  // ── MD Workspace ─────────────────────────────────────────────────────────
+  // Array of md files owned by this project — writable by OpenCode via MCP.
+  mdFiles: { type: [MdFileSchema], default: [] },
 
   // ── Project-level Agent Config ────────────────────────────────────────────
   agentConfig: {
-    // Which model the Supervisor agent uses for this project
-    model:          { type: String, default: null },        // null = use server default
-
-    // Primary agent skill (defines the Supervisor's persona/methodology)
-    primarySkill:   { type: String, default: 'planner' },
-
-    // Auto-dispatch: when true, Supervisor auto-assigns new nodes to subagents
-    autoDispatch:   { type: Boolean, default: false },
-
-    // Whether human approval is required before agent applies changes
-    requireApproval:{ type: Boolean, default: false },
-
-    // List of skills available for subagents in this project
-    enabledSkills:  { type: [String], default: ['planner', 'researcher', 'coder', 'reviewer', 'tester', 'devops'] }
+    primarySkill:    { type: String, default: 'planner' },
+    autoDispatch:    { type: Boolean, default: false },
+    requireApproval: { type: Boolean, default: false },
+    enabledSkills:   { type: [String], default: ['planner', 'researcher', 'coder', 'reviewer', 'tester', 'devops'] }
   }
 }, { timestamps: true });
 
