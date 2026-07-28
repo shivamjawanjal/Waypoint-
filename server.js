@@ -17,7 +17,7 @@ import { authenticate, requireRole, JWT_SECRET } from './middleware/auth.js';
 import mcpServer from './mcpServer.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 
-import { runAgentOrchestrator, agentEvents } from './agent/graph.js';
+import { runAgentOrchestrator, resumeAgentRun, agentEvents } from './agent/graph.js';
 import { listInstalledSkills } from './agent/skillRouter.js';
 import { readAllOKFDocuments } from './agent/okf/reader.js';
 
@@ -286,6 +286,23 @@ app.get('/api/agents/runs/:runId/stream', authenticate, (req, res) => {
   req.on('close', () => {
     agentEvents.off(`run:${runId}`, onEvent);
   });
+});
+
+// Human-in-the-loop: approve / skip / cancel a paused run
+app.post('/api/agents/runs/:runId/approve', authenticate, async (req, res) => {
+  try {
+    const { decision } = req.body; // 'Approve' | 'Skip' | 'Cancel'
+    if (!decision) return res.status(400).json({ error: 'decision is required (Approve | Skip | Cancel)' });
+
+    const agentRun = await resumeAgentRun({
+      runId: req.params.runId,
+      decision,
+      userId: req.user.userId
+    });
+    res.json({ status: agentRun.status, runId: req.params.runId });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 // ── SKILL REGISTRY ROUTES ───────────────────────────────────────────────────
