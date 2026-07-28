@@ -37,20 +37,35 @@ Ask the user clarifying questions across these 6 core areas:
 
 > *Tip: If the user provides a detailed prompt up front that already answers some questions, acknowledge what is known and only ask for missing details.*
 
+### Stage 2: Submitting Confirmed Requirements & Graph Creation
+
+Once the user answers the questions or confirms their selections (e.g. Goal, Storage, Auth, Styling), **IMMEDIATELY** call the `init_project_with_intake` tool on the Waypoint MCP server.
+
+Example `init_project_with_intake` tool call:
+```json
+{
+  "name": "my-app",
+  "title": "My New Application",
+  "description": "User confirmed project kickoff intake",
+  "intake": {
+    "goals": "Shared/Collaborative platform",
+    "storage": "Persistent DB",
+    "auth": "With Auth",
+    "styling": "Tailwind CSS",
+    "techStack": "Node.js, MongoDB, Tailwind CSS",
+    "features": ["Authentication System", "Database Storage", "Collaborative Interface"]
+  }
+}
+```
+
+Waypoint will automatically:
+1. Generate `requirements.md`, `architecture.md`, `decisions.md`, and `notes.md` in the project workspace.
+2. Set project objectives.
+3. Generate structured 3-level graph nodes matching the user's confirmed choices!
+
 ---
 
-### Stage 2: Workspace Document Generation
-Once the user confirms the requirements, summarize them into structured workspace files:
-
-1. `requirements.md` — Complete requirements, features list, and user acceptance criteria.
-2. `architecture.md` — Tech stack, system components, data models, and API boundaries.
-3. `decisions.md` — Initial architectural choices and rationale.
-
-Call the MCP tool `create_project` or `init_project_with_intake` passing these confirmed details.
-
----
-
-### Stage 3: Graph Node Structure
+### Stage 3: Graph Node Structure Verification
 Decompose the confirmed requirements into a clean 3-level graph hierarchy:
 
 - 📌 **Phase** (Top-level milestone groups, e.g. "Phase 1: Foundation & Auth")
@@ -63,6 +78,7 @@ For each task, assign the appropriate subagent skill (`coder`, `researcher`, `re
 
 ## MCP Tools to Use
 - `get_kickoff_questionnaire` — Retrieve intake template questions
-- `create_project` / `init_project_with_intake` — Create project with requirements & workspace files
+- `init_project_with_intake` — Create project with confirmed intake object & generate workspace files + graph
+- `create_project` — Create project with rawText or intake
 - `import_md_as_nodes` — Update or expand nodes from a Markdown spec
 - `write_project_file` — Persist `requirements.md` and `architecture.md`
