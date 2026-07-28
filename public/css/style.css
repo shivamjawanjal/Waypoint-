@@ -151,7 +151,7 @@ body {
   display: none;
 }
 
-#authBtn, #signupBtn {
+#authBtn, #signupBtn, #setupBtn {
   width: 100%;
   background: var(--trace);
   color: #06222b;
@@ -164,14 +164,15 @@ body {
   cursor: pointer;
   margin-top: 4px;
   letter-spacing: 0.4px;
+  transition: background 0.15s ease;
 }
 
-#authBtn:disabled, #signupBtn:disabled {
+#authBtn:disabled, #signupBtn:disabled, #setupBtn:disabled {
   opacity: 0.5;
   cursor: progress;
 }
 
-#authBtn:hover:not(:disabled), #signupBtn:hover:not(:disabled) {
+#authBtn:hover:not(:disabled), #signupBtn:hover:not(:disabled), #setupBtn:hover:not(:disabled) {
   background: #7fd8e6;
 }
 
@@ -194,13 +195,15 @@ body {
 
 /* ---------- Sidebar ---------- */
 #sidebar {
-  width: 250px;
+  width: 240px;
+  min-width: 240px;
   flex-shrink: 0;
-  background: rgba(15, 32, 54, 0.85);
+  background: rgba(15, 32, 54, 0.9);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
 }
 
 .brand {
@@ -302,7 +305,9 @@ body {
 #projectList {
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px;
+  overflow-x: hidden;
+  padding: 4px 8px;
+  min-height: 0;
 }
 
 .project-item {
@@ -378,28 +383,7 @@ body {
   font-size: 10px;
   color: var(--text-faint);
   font-family: 'JetBrains Mono', monospace;
-}
-
-#manageUsersBtn {
-  margin: 0 14px 10px;
-  padding: 7px 12px;
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  border-radius: 3px;
-  cursor: pointer;
-  text-align: left;
-}
-
-#manageUsersBtn:hover {
-  border-color: var(--trace);
-  color: var(--trace);
-}
-
-#manageUsersBtn.hidden {
-  display: none;
+  margin-top: auto;
 }
 
 /* ---------- Reusable Modal Overlays ---------- */
@@ -498,6 +482,18 @@ body {
 
 .modal-card .close-modal {
   background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 20px;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 2px;
+  transition: color 0.15s ease;
+}
+
+.modal-card .close-modal:hover {
+  color: var(--danger);
+}
 
 /* ==================== AGENT PLATFORM STYLES ==================== */
 .btn-agent-run {
@@ -522,24 +518,24 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 14px;
-  padding-top: 14px;
+  padding: 10px 14px;
   border-top: 1px solid var(--border);
 }
 .side-btn {
   background: var(--bg-panel-2);
   border: 1px solid var(--border);
-  color: var(--text-primary);
+  color: var(--text-dim);
   border-radius: 4px;
   padding: 8px 10px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  width: 100%;
 }
 .side-btn:hover {
-  background: var(--bg-panel);
+  background: rgba(94, 200, 216, 0.08);
   border-color: var(--trace);
   color: var(--trace);
 }
@@ -631,11 +627,17 @@ body {
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.okf-tab:hover:not(.active) {
+  border-color: var(--trace);
+  color: var(--trace);
 }
 .okf-tab.active {
   background: var(--trace);
   color: #06222b;
   font-weight: 700;
+  border-color: var(--trace);
 }
 
 /* Agent Node Badge on Canvas */
@@ -650,16 +652,6 @@ body {
 }
 .badge-primary { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid #10b981; }
 .badge-subagent { background: rgba(139, 92, 246, 0.2); color: #c4b5fd; border: 1px solid #8b5cf6; }
-
-  border: none;
-  color: var(--text-dim);
-  font-size: 18px;
-  cursor: pointer;
-}
-
-.modal-card .close-modal:hover {
-  color: var(--danger);
-}
 
 .user-row {
   display: flex;
@@ -907,18 +899,25 @@ textarea {
 #topbar {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 18px;
+  gap: 8px;
+  padding: 8px 14px;
   border-bottom: 1px solid var(--border);
-  background: rgba(15, 32, 54, 0.7);
+  background: rgba(15, 32, 54, 0.92);
   backdrop-filter: blur(6px);
   z-index: 5;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  flex-shrink: 0;
 }
 
 #topbar .plan-title {
   font-family: 'JetBrains Mono', monospace;
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
 }
 
 #progressWrap {
@@ -953,11 +952,14 @@ textarea {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text-dim);
-  padding: 6px 11px;
+  padding: 5px 10px;
   border-radius: 3px;
   font-size: 11px;
   cursor: pointer;
   font-family: 'JetBrains Mono', monospace;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
 
 .top-btn:hover {
@@ -1030,7 +1032,8 @@ svg#edgeLayer {
   padding: 8px 10px 7px;
   font-family: 'JetBrains Mono', monospace;
   clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
-  transition: border-color .15s, box-shadow .15s;
+  transition: border-color .15s ease, box-shadow .15s ease, opacity 0.15s ease;
+  user-select: none;
 }
 
 .node:hover {
@@ -1131,21 +1134,21 @@ svg#edgeLayer {
   width: 0;
   overflow: hidden;
   border-left: 1px solid var(--border);
-  background: rgba(15, 32, 54, 0.92);
-  backdrop-filter: blur(8px);
-  transition: width .18s ease;
+  background: rgba(12, 26, 44, 0.96);
+  backdrop-filter: blur(10px);
+  transition: width .2s ease;
   flex-shrink: 0;
 }
 
 #detailPanel.open {
-  width: 330px;
+  width: 340px;
 }
 
 #detailInner {
-  width: 330px;
+  width: 340px;
   height: 100%;
   overflow-y: auto;
-  padding: 18px;
+  padding: 20px 18px;
 }
 
 .d-breadcrumb {

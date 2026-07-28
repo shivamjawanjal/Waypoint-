@@ -570,180 +570,78 @@ function updateAddNodeProviderFields() {
 const anProviderEl = document.getElementById('anProvider');
 if (anProviderEl) anProviderEl.onchange = updateAddNodeProviderFields;
 
-document.getElementById('anUseAI').onchange = (e) => {
-  document.getElementById('anAISubSection').style.display = e.target.checked ? 'block' : 'none';
-};
+const anUseAIEl = document.getElementById('anUseAI');
+if (anUseAIEl) {
+  anUseAIEl.onchange = (e) => {
+    const section = document.getElementById('anAISubSection');
+    if (section) section.style.display = e.target.checked ? 'block' : 'none';
+  };
+}
 
 document.getElementById('closeAddNodeModal').onclick = closeAddNodeModal;
 
 document.getElementById('anAddBtn').onclick = async () => {
   const label = document.getElementById('anLabel').value.trim();
-  const useAI = document.getElementById('anUseAI').checked;
   const errEl = document.getElementById('anErr');
-  errEl.style.display = 'none';
-  
+  if(errEl) errEl.style.display = 'none';
+
   if (!label) {
-    errEl.textContent = 'Node label is required.';
-    errEl.style.display = 'block';
+    if(errEl){ errEl.textContent = 'Node label is required.'; errEl.style.display = 'block'; }
     return;
   }
-  
+
   const project = activeProject();
   if (!project) return;
-  
-  if (!useAI) {
-    // MANUAL NODE ADDITION
-    const type = addNodeParentNode ? (addNodeParentNode.type === 'phase' ? 'milestone' : 'task') : 'phase';
-    const newNode = {
-      id: uid('n'),
-      parentId: addNodeParentNode ? addNodeParentNode.id : null,
-      type,
-      label,
-      status: 'pending',
-      checklist: [],
-      notes: '',
-      collapsed: false,
-      assignedTo: null,
-      completedBy: null
-    };
-    project.nodes.push(newNode);
-    queueSave(project);
-    renderCanvas();
-    renderSidebar();
-    if (selectedNodeId === addNodeParentNode?.id) {
-      renderDetail();
-    }
-    closeAddNodeModal();
-  } else {
-    // AI NODE BREAKDOWN
-    const description = document.getElementById('anDescription').value.trim();
-    const provider = document.getElementById('anProvider').value;
-    const apiKey = document.getElementById('anApiKey').value.trim();
-    
-    if (!apiKey) {
-      errEl.textContent = 'An API key is required to perform AI breakdown.';
-      errEl.style.display = 'block';
-      return;
-    }
-    
-    const btn = document.getElementById('anAddBtn');
-    const oldText = btn.textContent;
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span>Generating...';
-    
-    try {
-      const parentLabel = addNodeParentNode ? addNodeParentNode.label : 'root';
-      const parentType = addNodeParentNode ? addNodeParentNode.type : 'none';
-      
-      const prompt = `You are a project-planning assistant. The user is adding a new node to an existing project plan mind map.
-The parent node is "${parentLabel}" (type: "${parentType}").
-The new node to add is "${label}".
-Additional scope description for this new node: "${description || 'Break down appropriate files and tasks for this node.'}"
 
-Create a breakdown of subnodes (children, grandchildren, etc.) that represent this new node.
-Provide the output in JSON format with this exact structure:
-{
-  "label": "the label for the new node",
-  "notes": "notes for the new node",
-  "checklist": ["checklist item for the new node", "..."],
-  "type": "milestone" | "file" | "task",
-  "children": [
-    {
-      "id": "temp-child-id-1",
-      "parentId": null,
-      "type": "milestone" | "file" | "task",
-      "label": "display label",
-      "notes": "notes for this subnode",
-      "checklist": ["checklist item for this subnode", "..."]
-    },
-    {
-      "id": "temp-child-id-2",
-      "parentId": "temp-child-id-1",
-      "type": "file" | "task",
-      "label": "display label",
-      "notes": "notes for this subnode",
-      "checklist": ["checklist item for this subnode", "..."]
-    }
-  ]
-}
-
-Rules:
-- Select the appropriate type for the new node. If the parent is a "phase", this new node should probably be a "milestone". If parent is a "milestone", this new node should be a "file" or a "task".
-- The children array contains sub-items. For any child that is a direct descendant of the new node, "parentId" must be null. For any sub-item that is a child of another item in the "children" list, its "parentId" must match the "id" of that parent in the "children" list.
-- Make the subnode labels, checklists, and notes specific, concrete, and high quality.
-- CRITICAL: Ensure the response is perfectly formed JSON. Escape all double quotes inside string fields (e.g. use \" instead of raw \"). Do not include comments, trailing commas, or markdown formatting inside the JSON.
-- Output ONLY the raw JSON object. No markdown code fences, no trailing text.`;
-
-      const parsed = await callAINodeBreakdown(provider, prompt, apiKey);
-      
-      // 1. Create the new node itself
-      const newNodeId = uid('n');
-      const targetType = parsed.type || (addNodeParentNode ? (addNodeParentNode.type === 'phase' ? 'milestone' : 'task') : 'phase');
-      const newNode = {
-        id: newNodeId,
-        parentId: addNodeParentNode ? addNodeParentNode.id : null,
-        type: targetType,
-        label: parsed.label || label,
-        status: 'pending',
-        checklist: (parsed.checklist || []).map(text => ({ id: uid('c'), text, done: false })),
-        notes: parsed.notes || '',
-        collapsed: false,
-        assignedTo: null,
-        completedBy: null
-      };
-      
-      project.nodes.push(newNode);
-      
-      // 2. Map temporary IDs to real uids to maintain relations
-      const idMap = {};
-      if (parsed.children && Array.isArray(parsed.children)) {
-        parsed.children.forEach(child => {
-          const realId = uid('n');
-          idMap[child.id] = realId;
-        });
-        
-        parsed.children.forEach(child => {
-          const realParentId = child.parentId ? (idMap[child.parentId] || newNodeId) : newNodeId;
-          
-          project.nodes.push({
-            id: idMap[child.id],
-            parentId: realParentId,
-            type: child.type || 'task',
-            label: child.label,
-            status: 'pending',
-            checklist: (child.checklist || []).map(text => ({ id: uid('c'), text, done: false })),
-            notes: child.notes || '',
-            collapsed: false,
-            assignedTo: null,
-            completedBy: null
-          });
-        });
-      }
-      
-      // Save preferences key
-      const remember = document.getElementById('rememberKey').checked;
-      if (remember) {
-        prefs.apiKeys[provider] = apiKey;
-        savePrefs();
-      }
-      
-      queueSave(project);
-      renderCanvas();
-      renderSidebar();
-      if (selectedNodeId === addNodeParentNode?.id) {
-        renderDetail();
-      }
-      closeAddNodeModal();
-    } catch (e) {
-      errEl.textContent = 'AI breakdown failed: ' + e.message;
-      errEl.style.display = 'block';
-    } finally {
-      btn.disabled = false;
-      btn.textContent = oldText;
-    }
+  // Read agent skill assignment from the dropdown
+  const skillSelect = document.getElementById('anAgentSkill');
+  const skillVal = skillSelect ? skillSelect.value : 'none'; // e.g. 'none', 'primary', 'subagent:coder'
+  let agentMode = 'none', agentSkill = null;
+  if (skillVal === 'primary') {
+    agentMode = 'primary';
+  } else if (skillVal && skillVal.startsWith('subagent:')) {
+    agentMode = 'subagent';
+    agentSkill = skillVal.replace('subagent:', '');
   }
-};
 
+  const type = addNodeParentNode
+    ? (addNodeParentNode.type === 'phase' ? 'milestone' : 'task')
+    : 'phase';
+
+  const newNode = {
+    id: uid('n'),
+    parentId: addNodeParentNode ? addNodeParentNode.id : null,
+    type,
+    label,
+    status: 'pending',
+    checklist: [],
+    notes: '',
+    collapsed: false,
+    assignedTo: null,
+    completedBy: null,
+    agentAssignment: {
+      mode: agentMode,
+      skillName: agentSkill,
+      agentStatus: 'idle'
+    }
+  };
+
+  project.nodes.push(newNode);
+
+  // If assigned to a subagent, also sync to server
+  if (agentMode !== 'none') {
+    apiFetch('/api/agents/assign', {
+      method: 'POST',
+      body: JSON.stringify({ projectId: project._id, nodeId: newNode.id, mode: agentMode, skillName: agentSkill })
+    }).catch(() => {});
+  }
+
+  queueSave(project);
+  renderCanvas();
+  renderSidebar();
+  if (selectedNodeId === addNodeParentNode?.id) renderDetail();
+  closeAddNodeModal();
+};
 /* ============================= VIEW SWITCHING ============================= */
 function showView(v){
   currentView = v;
