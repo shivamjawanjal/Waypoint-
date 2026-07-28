@@ -65,6 +65,73 @@ function graphToMarkdown(project) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Helper: Format Kickoff Intake Answers into Markdown Specs & Graph Input
+// ─────────────────────────────────────────────────────────────────────────────
+function formatIntakeDocs(title, intake = {}) {
+  const featuresList = Array.isArray(intake.features)
+    ? intake.features.map(f => `- ${f}`).join('\n')
+    : (intake.features || '- Core system implementation');
+
+  const reqMd = `# ${title} — Verified Requirements Specification
+
+> Formatted via Kickoff Intake Interview Protocol
+
+## 🎯 Core Purpose & Goals
+${intake.goals || 'Not specified.'}
+
+## 👥 Target Audience & Users
+${intake.targetAudience || 'General users / API consumers'}
+
+## 🛠️ Tech Stack & Architecture
+${intake.techStack || 'Node.js / Express / MongoDB'}
+
+## ⚡ Core Features & User Workflows
+${featuresList}
+
+## 🏗️ Integrations & External Services
+${intake.integrations || 'REST API / Database'}
+
+## 🔒 Constraints & Non-Functional Boundaries
+${intake.constraints || 'Standard performance & security practices.'}
+`;
+
+  const archMd = `# ${title} — System Architecture & Component Design
+
+## 1. System Overview
+${intake.goals || 'System overview.'}
+
+## 2. Technology Stack & Dependencies
+${intake.techStack || 'Node.js / MongoDB'}
+
+## 3. Component Breakdown
+${Array.isArray(intake.features) ? intake.features.map(f => `### ${f}\nComponent implementation for ${f}`).join('\n\n') : (intake.features || 'Core features')}
+
+## 4. Boundaries & Security
+${intake.constraints || 'Standard security policies.'}
+`;
+
+  const generatedPlanText = `# Phase 1: Setup & Architecture
+## Milestone: Project Kickoff & Setup
+- Setup ${intake.techStack || 'Tech Stack'} project structure
+- Configure database & environment variables
+
+# Phase 2: Core Feature Implementation
+${Array.isArray(intake.features) ? intake.features.map(f => `## Milestone: ${f}\n- Implement ${f} backend logic\n- Build ${f} interface & integration tests`).join('\n\n') : '## Milestone: Core Implementation\n- Build core features\n- Integrate frontend & backend'}
+
+# Phase 3: Quality Assurance & Review
+## Milestone: Testing & Audit
+- Write unit & integration tests
+- Code review & security audit
+
+# Phase 4: Deployment & Release
+## Milestone: Deployment & Documentation
+- Configure deployment pipeline & release docs
+`;
+
+  return { reqMd, archMd, generatedPlanText };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Tool Definitions
 // ─────────────────────────────────────────────────────────────────────────────
 server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -86,8 +153,39 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         }
       },
       {
+        name: "get_kickoff_questionnaire",
+        description: "Retrieve standard project kickoff interview questions (goals, target users, tech stack, core features, integrations, constraints) to ask the user BEFORE building the graph.",
+        inputSchema: { type: "object", properties: {} }
+      },
+      {
+        name: "init_project_with_intake",
+        description: "Initialize a new project with confirmed user kickoff intake requirements. Automatically creates requirements.md, architecture.md, decisions.md, notes.md, and structures all graph nodes accordingly.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            name:        { type: "string", description: "Short slug (e.g. 'e-commerce-api')" },
+            title:       { type: "string", description: "Human readable project title" },
+            description: { type: "string", description: "Short summary" },
+            intake: {
+              type: "object",
+              properties: {
+                goals:          { type: "string", description: "Core purpose and objectives" },
+                targetAudience: { type: "string", description: "Target users or API consumers" },
+                techStack:      { type: "string", description: "Languages, frameworks, databases, styling tools" },
+                features:       { type: "array", items: { type: "string" }, description: "List of core features and workflows" },
+                integrations:   { type: "string", description: "Third-party APIs, OAuth, payment or hosting" },
+                constraints:    { type: "string", description: "Boundaries, security rules, performance targets" }
+              },
+              required: ["goals", "techStack", "features"]
+            },
+            rawText: { type: "string", description: "Optional additional markdown plan text" }
+          },
+          required: ["name", "title", "intake"]
+        }
+      },
+      {
         name: "create_project",
-        description: "Create a new project plan. If rawText is provided, it will be automatically parsed into nodes. Also creates default workspace files (requirements.md, notes.md).",
+        description: "Create a new project plan. If rawText or intake is provided, it will be automatically parsed into nodes. Also creates default workspace files (requirements.md, notes.md).",
         inputSchema: {
           type: "object",
           properties: {
@@ -95,6 +193,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             title:       { type: "string", description: "Human readable title" },
             description: { type: "string", description: "Short project description" },
             objectives:  { type: "array", items: { type: "string" }, description: "List of project objectives (OKR-style)" },
+            intake:      { type: "object", description: "Optional structured kickoff intake (goals, techStack, features, etc.)" },
             rawText:     { type: "string", description: "Optional raw Markdown plan to auto-structure into nodes" }
           },
           required: ["name", "title"]
@@ -406,25 +505,86 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
         return { content: [{ type: "text", text: JSON.stringify(summary, null, 2) }] };
       }
 
+      // ── get_kickoff_questionnaire ─────────────────────────────────────────
+      case "get_kickoff_questionnaire": {
+        enforceAuth();
+        const questionnaire = {
+          protocol: "Waypoint Project Kickoff Intake Interview",
+          instructions: "Ask the user these 6 core categories to confirm requirements BEFORE building graph nodes.",
+          categories: [
+            { id: "goals", title: "1. Core Purpose & Goals", question: "What is the primary objective of this project? What problem does it solve?" },
+            { id: "targetAudience", title: "2. Target Audience & Users", question: "Who will use this system (e.g. admins, public users, API consumers)?" },
+            { id: "techStack", title: "3. Tech Stack & Tools", question: "What frameworks, languages, databases, or UI libraries should be used?" },
+            { id: "features", title: "4. Core Features & Workflows", question: "What are the top 3-5 core features or user workflows required?" },
+            { id: "integrations", title: "5. Integrations & Third-Party APIs", question: "What external services, OAuth providers, payment gateways, or deployment hosts are needed?" },
+            { id: "constraints", title: "6. Boundaries & Non-Functionals", question: "Are there specific security rules, performance targets, or out-of-scope boundaries?" }
+          ]
+        };
+        return { content: [{ type: "text", text: JSON.stringify(questionnaire, null, 2) }] };
+      }
+
+      // ── init_project_with_intake ──────────────────────────────────────────
+      case "init_project_with_intake": {
+        enforceAuth('admin');
+        const { reqMd, archMd, generatedPlanText } = formatIntakeDocs(args.title, args.intake);
+        const planTextToParse = args.rawText ? `${generatedPlanText}\n\n${args.rawText}` : generatedPlanText;
+        const nodes = await parseRawPlan(planTextToParse);
+
+        const objectives = (args.intake.features || []).concat(args.intake.goals ? [args.intake.goals] : []);
+
+        const defaultFiles = [
+          { slug: 'requirements', filename: 'requirements.md', content: reqMd, createdBy: 'opencode', updatedBy: 'opencode' },
+          { slug: 'architecture', filename: 'architecture.md', content: archMd, createdBy: 'opencode', updatedBy: 'opencode' },
+          { slug: 'notes', filename: 'notes.md', content: `# ${args.title} — Kickoff Notes\n\n- Intake confirmed on ${new Date().toLocaleDateString()}\n- Goals: ${args.intake.goals || 'Initial build'}`, createdBy: 'opencode', updatedBy: 'opencode' },
+          { slug: 'decisions', filename: 'decisions.md', content: `# ${args.title} — Architecture Decisions\n\n- Tech Stack: ${args.intake.techStack || 'Default'}`, createdBy: 'opencode', updatedBy: 'opencode' }
+        ];
+
+        const project = await Project.create({
+          name: args.name,
+          title: args.title,
+          description: args.description || args.intake.goals || '',
+          objectives,
+          rawText: planTextToParse,
+          nodes,
+          mdFiles: defaultFiles
+        });
+
+        return { content: [{ type: "text", text: `✅ Project '${project.title}' (${project._id}) created via Kickoff Intake Interview!\n  Nodes generated: ${project.nodes.length}\n  Workspace files created: requirements.md, architecture.md, notes.md, decisions.md\n  Objectives: ${objectives.length}` }] };
+      }
+
       // ── create_project ───────────────────────────────────────────────────
       case "create_project": {
         enforceAuth('admin');
-        const nodes = args.rawText ? await parseRawPlan(args.rawText) : [];
+        let reqContent = args.rawText || `# ${args.title} — Requirements\n\n_Add requirements here._`;
+        let archContent = `# ${args.title} — Architecture\n\n_System component design._`;
+        let planToParse = args.rawText || '';
+
+        if (args.intake) {
+          const formatted = formatIntakeDocs(args.title, args.intake);
+          reqContent = formatted.reqMd;
+          archContent = formatted.archMd;
+          planToParse = args.rawText ? `${formatted.generatedPlanText}\n\n${args.rawText}` : formatted.generatedPlanText;
+        }
+
+        const nodes = planToParse ? await parseRawPlan(planToParse) : [];
         const defaultFiles = [
-          { slug: 'requirements', filename: 'requirements.md', content: args.rawText || `# ${args.title} — Requirements\n\n_Add requirements here._`, createdBy: 'system', updatedBy: 'system' },
+          { slug: 'requirements', filename: 'requirements.md', content: reqContent, createdBy: 'system', updatedBy: 'system' },
+          { slug: 'architecture', filename: 'architecture.md', content: archContent, createdBy: 'system', updatedBy: 'system' },
           { slug: 'notes', filename: 'notes.md', content: `# ${args.title} — Notes\n\n_Agent notes and decisions will appear here._`, createdBy: 'system', updatedBy: 'system' },
           { slug: 'decisions', filename: 'decisions.md', content: `# ${args.title} — Architectural Decisions\n\n_Document key decisions here._`, createdBy: 'system', updatedBy: 'system' }
         ];
+
         const project = await Project.create({
           name: args.name,
           title: args.title,
           description: args.description || '',
           objectives: args.objectives || [],
-          rawText: args.rawText || '',
+          rawText: planToParse,
           nodes,
           mdFiles: defaultFiles
         });
-        return { content: [{ type: "text", text: `✅ Project created: ID=${project._id}\n  Nodes=${project.nodes.length}\n  Default files: requirements.md, notes.md, decisions.md` }] };
+
+        return { content: [{ type: "text", text: `✅ Project created: ID=${project._id}\n  Nodes=${project.nodes.length}\n  Workspace files: requirements.md, architecture.md, notes.md, decisions.md` }] };
       }
 
       // ── update_project ───────────────────────────────────────────────────

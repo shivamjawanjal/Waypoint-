@@ -501,14 +501,44 @@ function showView(v){
   document.getElementById('newPlanView').style.display = v==='newplan' ? 'flex':'none';
   document.getElementById('canvasView').style.display = v==='canvas' ? 'flex':'none';
 }
+let newPlanMode = 'intake'; // 'intake' | 'raw'
 
 function openNewPlanView(){
   document.getElementById('planName').value = '';
-  document.getElementById('planText').value = '';
+  if (document.getElementById('planText')) document.getElementById('planText').value = '';
+  if (document.getElementById('intakeGoals')) document.getElementById('intakeGoals').value = '';
+  if (document.getElementById('intakeAudience')) document.getElementById('intakeAudience').value = '';
+  if (document.getElementById('intakeTechStack')) document.getElementById('intakeTechStack').value = '';
+  if (document.getElementById('intakeFeatures')) document.getElementById('intakeFeatures').value = '';
+  if (document.getElementById('intakeIntegrations')) document.getElementById('intakeIntegrations').value = '';
+  if (document.getElementById('intakeConstraints')) document.getElementById('intakeConstraints').value = '';
   const errEl = document.getElementById('errBox');
   if(errEl) errEl.style.display='none';
+  switchNewPlanTab('intake');
   showView('newplan');
 }
+
+function switchNewPlanTab(mode) {
+  newPlanMode = mode;
+  const tabIntake = document.getElementById('tabIntakeMode');
+  const tabRaw = document.getElementById('tabRawMode');
+  const formIntake = document.getElementById('guidedIntakeForm');
+  const formRaw = document.getElementById('rawPlanForm');
+
+  if (tabIntake && tabRaw) {
+    tabIntake.className = mode === 'intake' ? 'auth-tab active' : 'auth-tab';
+    tabRaw.className = mode === 'raw' ? 'auth-tab active' : 'auth-tab';
+  }
+  if (formIntake && formRaw) {
+    formIntake.style.display = mode === 'intake' ? 'block' : 'none';
+    formRaw.style.display = mode === 'raw' ? 'block' : 'none';
+  }
+}
+
+const tabIntakeEl = document.getElementById('tabIntakeMode');
+if (tabIntakeEl) tabIntakeEl.onclick = () => switchNewPlanTab('intake');
+const tabRawEl = document.getElementById('tabRawMode');
+if (tabRawEl) tabRawEl.onclick = () => switchNewPlanTab('raw');
 
 document.getElementById('newPlanBtn').onclick = openNewPlanView;
 document.getElementById('cancelNewPlan').onclick = () => {
@@ -516,20 +546,54 @@ document.getElementById('cancelNewPlan').onclick = () => {
 };
 
 document.getElementById('generateBtn').onclick = async () => {
-  const name = document.getElementById('planName').value.trim() || 'New OpenCode Plan';
-  const planText = document.getElementById('planText').value.trim();
+  const name = document.getElementById('planName').value.trim() || 'New OpenCode Project';
   const errBox = document.getElementById('errBox');
   if(errBox) errBox.style.display='none';
-  if(!planText){
-    if(errBox){ errBox.textContent='Paste the plan text first.'; errBox.style.display='block'; }
-    return;
+
+  let createPayload = {};
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+  if (newPlanMode === 'intake') {
+    const goals = document.getElementById('intakeGoals').value.trim();
+    const audience = document.getElementById('intakeAudience').value.trim();
+    const techStack = document.getElementById('intakeTechStack').value.trim();
+    const featuresRaw = document.getElementById('intakeFeatures').value.trim();
+    const integrations = document.getElementById('intakeIntegrations').value.trim();
+    const constraints = document.getElementById('intakeConstraints').value.trim();
+
+    if (!goals && !featuresRaw) {
+      if(errBox){ errBox.textContent = 'Please provide core goals or key features.'; errBox.style.display = 'block'; }
+      return;
+    }
+
+    const features = featuresRaw ? featuresRaw.split(/,|\n/).map(f => f.trim()).filter(Boolean) : ['Core system implementation'];
+
+    createPayload = {
+      name: slug,
+      title: name,
+      description: goals,
+      intake: {
+        goals,
+        targetAudience: audience,
+        techStack,
+        features,
+        integrations,
+        constraints
+      }
+    };
+  } else {
+    const planText = document.getElementById('planText').value.trim();
+    if(!planText){
+      if(errBox){ errBox.textContent = 'Paste the plan text first.'; errBox.style.display = 'block'; }
+      return;
+    }
+    createPayload = { name: slug, title: name, rawText: planText };
   }
 
   const btn = document.getElementById('generateBtn');
-  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Structuring...';
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Structuring & Kickoff...';
   try{
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const created = await apiCreate({ name: slug, title: name, rawText: planText });
+    const created = await apiCreate(createPayload);
 
     // Re-fetch project to load structured nodes parsed by server
     const r = await apiFetch('/api/projects/' + created._id);
@@ -548,7 +612,7 @@ document.getElementById('generateBtn').onclick = async () => {
     if(errBox){ errBox.textContent = e.message; errBox.style.display = 'block'; }
   }finally{
     btn.disabled = false;
-    btn.textContent = 'Structure Plan';
+    btn.textContent = 'Structure & Kickoff Project';
   }
 };
 

@@ -181,22 +181,67 @@
     </div>
 
     <div id="newPlanView" style="display:none;">
-      <div class="form-card">
+      <div class="form-card" style="max-width:760px;">
         <h2>New Plan / Project</h2>
-        <div class="hint">Paste your raw Markdown plan or requirements. Waypoint will structure it into phases, milestones, files, and tasks with OpenCode skill recommendations.</div>
+        <div class="hint">Answer project kickoff intake questions to auto-generate requirements.md, architecture.md, and structured graph nodes.</div>
 
-        <div class="field">
-          <label class="field-label">Plan name</label>
-          <input type="text" id="planName" placeholder="e.g. Auth System — TASK-001">
+        <div class="auth-tabs" style="margin-bottom:16px;">
+          <button class="auth-tab active" id="tabIntakeMode">📋 Guided Questionnaire</button>
+          <button class="auth-tab" id="tabRawMode">📝 Raw Markdown</button>
         </div>
 
         <div class="field">
-          <label class="field-label">Plan text / Scope</label>
-          <textarea id="planText" placeholder="Paste full Markdown plan or requirements here..."></textarea>
+          <label class="field-label">Project Name / Title</label>
+          <input type="text" id="planName" placeholder="e.g. E-Commerce Backend API">
         </div>
 
-        <button id="generateBtn">Structure Plan</button>
-        <button class="top-btn" id="cancelNewPlan" style="margin-left:8px; margin-top:18px;">Cancel</button>
+        <!-- GUIDED INTAKE FORM -->
+        <div id="guidedIntakeForm">
+          <div class="field">
+            <label class="field-label">1. Core Purpose & Goals</label>
+            <input type="text" id="intakeGoals" placeholder="e.g. Build a high-performance REST API for online store management">
+          </div>
+
+          <div class="row2" style="margin-bottom:14px;">
+            <div class="field" style="margin-bottom:0;">
+              <label class="field-label">2. Target Audience</label>
+              <input type="text" id="intakeAudience" placeholder="e.g. Mobile app & web users, Store Admins">
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label class="field-label">3. Tech Stack & Frameworks</label>
+              <input type="text" id="intakeTechStack" placeholder="e.g. Node.js, Express, MongoDB, TypeScript">
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label">4. Core Features & User Workflows (Comma separated)</label>
+            <textarea id="intakeFeatures" style="min-height:80px;" placeholder="e.g. User Authentication & JWT, Product Catalog & Search, Shopping Cart & Checkout, Order Management, Stripe Payments"></textarea>
+          </div>
+
+          <div class="row2" style="margin-bottom:14px;">
+            <div class="field" style="margin-bottom:0;">
+              <label class="field-label">5. Third-Party Integrations</label>
+              <input type="text" id="intakeIntegrations" placeholder="e.g. Stripe API, SendGrid Email, AWS S3">
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label class="field-label">6. Boundaries & Constraints</label>
+              <input type="text" id="intakeConstraints" placeholder="e.g. Must handle 10k requests/min, rate-limiting required">
+            </div>
+          </div>
+        </div>
+
+        <!-- RAW TEXT FORM -->
+        <div id="rawPlanForm" style="display:none;">
+          <div class="field">
+            <label class="field-label">Plan text / Scope</label>
+            <textarea id="planText" placeholder="Paste full Markdown plan or requirements here..."></textarea>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:10px; align-items:center; margin-top:14px;">
+          <button id="generateBtn" style="margin-top:0;">Structure & Kickoff Project</button>
+          <button class="top-btn" id="cancelNewPlan" style="margin-top:0;">Cancel</button>
+        </div>
         <div id="errBox" style="display:none;" class="err-box"></div>
       </div>
     </div>
