@@ -1,12 +1,17 @@
-const { Server } = require("@modelcontextprotocol/sdk/server/index.js");
-const { ListToolsRequestSchema, CallToolRequestSchema } = require("@modelcontextprotocol/sdk/types.js");
-const Project = require("./models/Project");
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-// 1. Initialize the MCP server
+import Project from "./models/Project.js";
+import Skill from "./models/Skill.js";
+import OKFDocument from "./models/OKFDocument.js";
+import { listInstalledSkills, loadSkillManifest } from "./agent/skillRouter.js";
+import { readAllOKFDocuments, buildOKFContext } from "./agent/okf/reader.js";
+import { parseRawPlan } from "./agent/planParser.js";
+
 const server = new Server(
   {
-    name: "waypoint-mcp-server",
-    version: "1.0.0",
+    name: "waypoint-opencode-mcp-server",
+    version: "2.0.0",
   },
   {
     capabilities: {
@@ -15,182 +20,184 @@ const server = new Server(
   }
 );
 
-// 2. Define the tools
+// 1. Tool definitions for OpenCode
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [
       {
         name: "list_projects",
-        description: "List all projects in the Waypoint mind-map planner, showing project IDs, names, titles, and creation/update times.",
-        inputSchema: {
-          type: "object",
-          properties: {}
-        }
+        description: "List all projects in Waypoint showing project IDs, slugs, titles, and node counts.",
+        inputSchema: { type: "object", properties: {} }
       },
       {
         name: "get_project",
-        description: "Retrieve a single project by ID with all its nodes, status, and notes. Helpful to see the entire mind-map structure.",
+        description: "Retrieve a project by ID with all its nodes, status, and agent assignments.",
         inputSchema: {
           type: "object",
-          properties: {
-            projectId: { type: "string", description: "The MongoDB ID of the project to retrieve" }
-          },
+          properties: { projectId: { type: "string", description: "MongoDB Project ID" } },
           required: ["projectId"]
         }
       },
       {
         name: "create_project",
-        description: "Create a new project plan with a name and title.",
+        description: "Create a new project plan. If rawText is provided, it will be automatically parsed into nodes.",
         inputSchema: {
           type: "object",
           properties: {
-            name: { type: "string", description: "Short lowercase identifier/slug (e.g., 'auth-system')" },
-            title: { type: "string", description: "Human-readable title (e.g., 'Implement Authentication System')" },
-            provider: { type: "string", enum: ["gemini", "groq"], description: "The AI provider used to build this plan (optional)" },
-            rawText: { type: "string", description: "Raw AI plan text / markdown (optional)" },
-            nodes: {
-              type: "array",
-              description: "Initial plan nodes (optional)",
-              items: {
-                type: "object",
-                properties: {
-                  id: { type: "string" },
-                  parentId: { type: "string" },
-                  type: { type: "string", enum: ["phase", "milestone", "file", "task"] },
-                  label: { type: "string" },
-                  status: { type: "string", enum: ["pending", "progress", "done"] },
-                  notes: { type: "string" },
-                  checklist: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      properties: {
-                        id: { type: "string" },
-                        text: { type: "string" },
-                        done: { type: "boolean" }
-                      },
-                      required: ["id", "text"]
-                    }
-                  }
-                },
-                required: ["id", "label"]
-              }
-            }
+            name: { type: "string", description: "Short identifier/slug (e.g. 'auth-system')" },
+            title: { type: "string", description: "Human readable title" },
+            rawText: { type: "string", description: "Optional raw Markdown plan text to auto-structure" }
           },
           required: ["name", "title"]
         }
       },
       {
-        name: "add_node",
-        description: "Add a new node (phase, milestone, file, or task) to an existing project.",
+        name: "parse_and_import_plan",
+        description: "Parse raw Markdown plan text into structured nodes and import into an existing project.",
         inputSchema: {
           type: "object",
           properties: {
-            projectId: { type: "string", description: "The ID of the project" },
-            node: {
-              type: "object",
-              properties: {
-                id: { type: "string", description: "Unique node ID (e.g., 'node_123')" },
-                parentId: { type: "string", description: "Parent node ID (null if root)" },
-                type: { type: "string", enum: ["phase", "milestone", "file", "task"], description: "The type of node" },
-                label: { type: "string", description: "Label/title of the node" },
-                status: { type: "string", enum: ["pending", "progress", "done"], description: "Current status" },
-                notes: { type: "string", description: "Notes associated with the node (optional)" },
-                checklist: {
-                  type: "array",
-                  items: {
-                    type: "object",
-                    properties: {
-                      id: { type: "string" },
-                      text: { type: "string" },
-                      done: { type: "boolean" }
-                    },
-                    required: ["id", "text"]
-                  }
-                }
-              },
-              required: ["id", "type", "label"]
+            projectId: { type: "string", description: "MongoDB Project ID" },
+            rawText: { type: "string", description: "Raw Markdown implementation plan text" }
+          },
+          required: ["projectId", "rawText"]
+        }
+      },
+      {
+        name: "add_node",
+        description: "Add a node (phase, milestone, file, task) to a project.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string" },
+            parentId: { type: "string", description: "Parent node ID (null for root)" },
+            type: { type: "string", enum: ["phase", "milestone", "file", "task"] },
+            label: { type: "string", description: "Node title/label" },
+            skillName: { type: "string", description: "Optional skill to assign (e.g. 'coder', 'researcher', 'reviewer', 'tester', 'devops')" }
+          },
+          required: ["projectId", "label"]
+        }
+      },
+      {
+        name: "update_node",
+        description: "Update a node's label, status, notes, or assignment.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string" },
+            nodeId: { type: "string" },
+            status: { type: "string", enum: ["pending", "progress", "done"] },
+            label: { type: "string" },
+            notes: { type: "string" }
+          },
+          required: ["projectId", "nodeId"]
+        }
+      },
+      {
+        name: "assign_task_agent",
+        description: "Assign a project node/task to Primary Agent or a specific Subagent skill.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string" },
+            nodeId: { type: "string" },
+            mode: { type: "string", enum: ["none", "primary", "subagent"] },
+            skillName: { type: "string", description: "Subagent skill: planner, researcher, coder, reviewer, tester, devops" }
+          },
+          required: ["projectId", "nodeId", "mode"]
+        }
+      },
+      {
+        name: "get_task_context",
+        description: "Fetch task details, SKILL.md manifest, and Google OKF context for OpenCode execution.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string" },
+            nodeId: { type: "string" }
+          },
+          required: ["projectId", "nodeId"]
+        }
+      },
+      {
+        name: "submit_task_result",
+        description: "OpenCode submits task execution results (status, notes, completed checklist items, child nodes, OKF docs).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string" },
+            nodeId: { type: "string" },
+            status: { type: "string", enum: ["pending", "progress", "done"] },
+            notes: { type: "string", description: "Markdown results to attach to the node" },
+            checklistUpdates: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { text: { type: "string" }, done: { type: "boolean" } }
+              }
+            },
+            newChildNodes: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { label: { type: "string" }, type: { type: "string" }, recommendedSkill: { type: "string" } }
+              }
             }
           },
-          required: ["projectId", "node"]
+          required: ["projectId", "nodeId"]
         }
       },
       {
-        name: "update_node_status",
-        description: "Update the status of a specific node (e.g., set to 'pending', 'progress', or 'done') in a project.",
+        name: "list_skills",
+        description: "List all installed skills in the Waypoint Skill Registry.",
+        inputSchema: { type: "object", properties: {} }
+      },
+      {
+        name: "get_skill_manifest",
+        description: "Retrieve full SKILL.md manifest instructions for a specific skill.",
         inputSchema: {
           type: "object",
-          properties: {
-            projectId: { type: "string", description: "The ID of the project" },
-            nodeId: { type: "string", description: "The ID of the node to update" },
-            status: { type: "string", enum: ["pending", "progress", "done"], description: "The new status of the node" }
-          },
-          required: ["projectId", "nodeId", "status"]
+          properties: { skillName: { type: "string" } },
+          required: ["skillName"]
         }
       },
       {
-        name: "add_checklist_item",
-        description: "Add a new checklist item to a specific node in a project.",
+        name: "list_okf_documents",
+        description: "List Google OKF knowledge documents (concepts, schemas, runbooks, signals).",
         inputSchema: {
           type: "object",
-          properties: {
-            projectId: { type: "string", description: "The ID of the project" },
-            nodeId: { type: "string", description: "The ID of the node" },
-            text: { type: "string", description: "Checklist item text" },
-            itemId: { type: "string", description: "Optional unique item ID. If omitted, will be auto-generated." }
-          },
-          required: ["projectId", "nodeId", "text"]
+          properties: { type: { type: "string", enum: ["concept", "schema", "runbook", "signal"] } }
         }
       },
       {
-        name: "update_checklist_item",
-        description: "Mark a checklist item within a specific node as completed or not completed.",
+        name: "add_okf_document",
+        description: "Add or update a Google OKF knowledge document.",
         inputSchema: {
           type: "object",
           properties: {
-            projectId: { type: "string", description: "The ID of the project" },
-            nodeId: { type: "string", description: "The ID of the node" },
-            itemId: { type: "string", description: "The ID of the checklist item to update" },
-            done: { type: "boolean", description: "True if completed, false if not" }
+            title: { type: "string" },
+            type: { type: "string", enum: ["concept", "schema", "runbook", "signal"] },
+            content: { type: "string", description: "Markdown knowledge content" },
+            projectId: { type: "string" }
           },
-          required: ["projectId", "nodeId", "itemId", "done"]
-        }
-      },
-      {
-        name: "update_node_notes",
-        description: "Update or set notes for a specific node in a project.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            projectId: { type: "string", description: "The ID of the project" },
-            nodeId: { type: "string", description: "The ID of the node" },
-            notes: { type: "string", description: "The notes text" }
-          },
-          required: ["projectId", "nodeId", "notes"]
+          required: ["title", "type", "content"]
         }
       }
     ]
   };
 });
 
-// 3. Handle tool calls
+// 2. Handle tool invocations
 server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
   const { name, arguments: args } = request.params;
-
   const requestInfo = extra && extra.requestInfo;
   const authInfo = extra && extra.authInfo;
 
-  // Authentication & Authorization check
   const enforceAuth = (requiredRole) => {
-    // If it's an HTTP/SSE request, enforce auth rules.
-    // If it's a local STDIO request (no HTTP requestInfo), we trust it.
     if (requestInfo) {
-      if (!authInfo) {
-        throw new Error("Authentication required: No user session found for this request. Please login first.");
-      }
-      
+      if (!authInfo) throw new Error("Authentication required for MCP session.");
       if (requiredRole && authInfo.role !== requiredRole) {
-        throw new Error(`Forbidden: Only users with the '${requiredRole}' role can modify projects. Your role is '${authInfo.role}'.`);
+        throw new Error(`Forbidden: Role '${requiredRole}' required.`);
       }
     }
   };
@@ -198,211 +205,215 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
   try {
     switch (name) {
       case "list_projects": {
-        enforceAuth(); // Must be logged in to view
+        enforceAuth();
         const projects = await Project.find().sort({ createdAt: -1 });
-        const text = projects.map(p => 
-          `- ID: ${p._id}\n  Slug: ${p.name}\n  Title: ${p.title}\n  Nodes: ${p.nodes.length}\n  Updated: ${p.updatedAt}`
-        ).join("\n\n") || "No projects found in database.";
-
-        return {
-          content: [{ type: "text", text }]
-        };
+        const text = projects.map(p =>
+          `- ID: ${p._id}\n  Slug: ${p.name}\n  Title: ${p.title}\n  Nodes: ${p.nodes.length}`
+        ).join("\n\n") || "No projects found.";
+        return { content: [{ type: "text", text }] };
       }
 
       case "get_project": {
-        enforceAuth(); // Must be logged in to view
-        const { projectId } = args;
-        const project = await Project.findById(projectId);
-        if (!project) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Project with ID ${projectId} not found.` }]
-          };
-        }
-        return {
-          content: [{ type: "text", text: JSON.stringify(project.toObject(), null, 2) }]
-        };
+        enforceAuth();
+        const project = await Project.findById(args.projectId);
+        if (!project) return { isError: true, content: [{ type: "text", text: `Project ${args.projectId} not found.` }] };
+        return { content: [{ type: "text", text: JSON.stringify(project.toObject(), null, 2) }] };
       }
 
       case "create_project": {
-        enforceAuth('admin'); // Only admins can create projects
-        const { name: projName, title, provider, rawText, nodes } = args;
+        enforceAuth('admin');
+        const nodes = args.rawText ? await parseRawPlan(args.rawText) : [];
         const project = await Project.create({
-          name: projName,
-          title,
-          provider: provider || "gemini",
-          rawText: rawText || "",
-          nodes: nodes || []
+          name: args.name,
+          title: args.title,
+          rawText: args.rawText || '',
+          nodes
         });
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Project successfully created:\nID: ${project._id}\nTitle: ${project.title}\nSlug: ${project.name}`
-            }
-          ]
-        };
+        return { content: [{ type: "text", text: `Project created: ID=${project._id}, Nodes=${project.nodes.length}` }] };
+      }
+
+      case "parse_and_import_plan": {
+        enforceAuth('admin');
+        const project = await Project.findById(args.projectId);
+        if (!project) return { isError: true, content: [{ type: "text", text: `Project ${args.projectId} not found.` }] };
+
+        const newNodes = await parseRawPlan(args.rawText);
+        project.rawText = args.rawText;
+        project.nodes = newNodes;
+        await project.save();
+
+        return { content: [{ type: "text", text: `Successfully parsed raw plan into ${newNodes.length} nodes for project ${project._id}.` }] };
       }
 
       case "add_node": {
-        enforceAuth('admin'); // Only admins can modify
-        const { projectId, node } = args;
-        const project = await Project.findById(projectId);
-        if (!project) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Project with ID ${projectId} not found.` }]
-          };
-        }
+        enforceAuth('admin');
+        const project = await Project.findById(args.projectId);
+        if (!project) return { isError: true, content: [{ type: "text", text: `Project ${args.projectId} not found.` }] };
 
-        // Validate that node.id is unique in the project
-        if (project.nodes.some(n => n.id === node.id)) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Node ID '${node.id}' already exists in this project.` }]
-          };
-        }
-
+        const nodeId = `node_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
         project.nodes.push({
-          id: node.id,
-          parentId: node.parentId || null,
-          type: node.type,
-          label: node.label,
-          status: node.status || "pending",
-          notes: node.notes || "",
-          checklist: node.checklist || []
+          id: nodeId,
+          parentId: args.parentId || null,
+          type: args.type || 'task',
+          label: args.label,
+          status: 'pending',
+          agentAssignment: {
+            mode: args.skillName ? 'subagent' : 'none',
+            skillName: args.skillName || null,
+            agentStatus: 'idle'
+          }
         });
-
         await project.save();
-        return {
-          content: [{ type: "text", text: `Node '${node.label}' successfully added to project ${projectId}.` }]
-        };
+        return { content: [{ type: "text", text: `Node '${args.label}' (${nodeId}) added to project ${args.projectId}.` }] };
       }
 
-      case "update_node_status": {
-        enforceAuth('admin'); // Only admins can modify
-        const { projectId, nodeId, status } = args;
-        const project = await Project.findById(projectId);
-        if (!project) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Project with ID ${projectId} not found.` }]
-          };
-        }
+      case "update_node": {
+        enforceAuth('admin');
+        const project = await Project.findById(args.projectId);
+        if (!project) return { isError: true, content: [{ type: "text", text: `Project ${args.projectId} not found.` }] };
 
-        const node = project.nodes.find(n => n.id === nodeId);
-        if (!node) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Node with ID ${nodeId} not found in project.` }]
-          };
-        }
+        const node = project.nodes.find(n => n.id === args.nodeId);
+        if (!node) return { isError: true, content: [{ type: "text", text: `Node ${args.nodeId} not found.` }] };
 
-        node.status = status;
+        if (args.status) node.status = args.status;
+        if (args.label) node.label = args.label;
+        if (args.notes !== undefined) node.notes = args.notes;
+
         await project.save();
-        return {
-          content: [{ type: "text", text: `Status of node '${node.label}' (${nodeId}) updated to '${status}'.` }]
-        };
+        return { content: [{ type: "text", text: `Node '${node.label}' (${args.nodeId}) updated.` }] };
       }
 
-      case "add_checklist_item": {
-        enforceAuth('admin'); // Only admins can modify
-        const { projectId, nodeId, text, itemId } = args;
-        const project = await Project.findById(projectId);
-        if (!project) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Project with ID ${projectId} not found.` }]
-          };
-        }
+      case "assign_task_agent": {
+        enforceAuth('admin');
+        const project = await Project.findById(args.projectId);
+        if (!project) return { isError: true, content: [{ type: "text", text: `Project ${args.projectId} not found.` }] };
 
-        const node = project.nodes.find(n => n.id === nodeId);
-        if (!node) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Node with ID ${nodeId} not found in project.` }]
-          };
-        }
+        const node = project.nodes.find(n => n.id === args.nodeId);
+        if (!node) return { isError: true, content: [{ type: "text", text: `Node ${args.nodeId} not found.` }] };
 
-        const actualItemId = itemId || `item_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
-        node.checklist.push({ id: actualItemId, text, done: false });
-        await project.save();
-
-        return {
-          content: [{ type: "text", text: `Checklist item '${text}' (ID: ${actualItemId}) added to node '${node.label}'.` }]
+        node.agentAssignment = {
+          mode: args.mode,
+          skillName: args.mode === 'subagent' ? (args.skillName || 'coder') : null,
+          agentStatus: 'idle',
+          assignedAt: new Date()
         };
+        await project.save();
+        return { content: [{ type: "text", text: `Assigned node '${node.label}' to mode='${args.mode}' skill='${args.skillName || 'none'}'.` }] };
       }
 
-      case "update_checklist_item": {
-        enforceAuth('admin'); // Only admins can modify
-        const { projectId, nodeId, itemId, done } = args;
-        const project = await Project.findById(projectId);
-        if (!project) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Project with ID ${projectId} not found.` }]
-          };
-        }
+      case "get_task_context": {
+        enforceAuth();
+        const project = await Project.findById(args.projectId);
+        if (!project) return { isError: true, content: [{ type: "text", text: `Project ${args.projectId} not found.` }] };
 
-        const node = project.nodes.find(n => n.id === nodeId);
-        if (!node) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Node with ID ${nodeId} not found in project.` }]
-          };
-        }
+        const node = project.nodes.find(n => n.id === args.nodeId);
+        if (!node) return { isError: true, content: [{ type: "text", text: `Node ${args.nodeId} not found.` }] };
 
-        const item = node.checklist.find(i => i.id === itemId);
-        if (!item) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Checklist item with ID ${itemId} not found in node '${node.label}'.` }]
-          };
-        }
+        const skillName = node.agentAssignment?.skillName || 'coder';
+        const skillManifest = await loadSkillManifest(skillName);
+        const okfContext = await buildOKFContext({ verifiedOnly: false, maxDocs: 6 });
 
-        item.done = done;
-        await project.save();
-        return {
-          content: [{ type: "text", text: `Checklist item '${item.text}' marked as ${done ? "done" : "todo"}.` }]
+        const taskContext = {
+          projectTitle: project.title,
+          node,
+          assignedSkill: skillName,
+          skillManifest,
+          okfContext
         };
+        return { content: [{ type: "text", text: JSON.stringify(taskContext, null, 2) }] };
       }
 
-      case "update_node_notes": {
-        enforceAuth('admin'); // Only admins can modify
-        const { projectId, nodeId, notes } = args;
-        const project = await Project.findById(projectId);
-        if (!project) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Project with ID ${projectId} not found.` }]
-          };
+      case "submit_task_result": {
+        enforceAuth('admin');
+        const project = await Project.findById(args.projectId);
+        if (!project) return { isError: true, content: [{ type: "text", text: `Project ${args.projectId} not found.` }] };
+
+        const node = project.nodes.find(n => n.id === args.nodeId);
+        if (!node) return { isError: true, content: [{ type: "text", text: `Node ${args.nodeId} not found.` }] };
+
+        if (args.status) node.status = args.status;
+        if (args.notes) node.notes = (node.notes ? node.notes + '\n\n' : '') + '### OpenCode Output:\n' + args.notes;
+
+        if (Array.isArray(args.checklistUpdates)) {
+          for (const update of args.checklistUpdates) {
+            const existing = node.checklist.find(c => c.text.toLowerCase() === update.text.toLowerCase());
+            if (existing) existing.done = update.done;
+            else node.checklist.push({ id: `chk_${Date.now()}`, text: update.text, done: !!update.done });
+          }
         }
 
-        const node = project.nodes.find(n => n.id === nodeId);
-        if (!node) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Node with ID ${nodeId} not found in project.` }]
-          };
+        if (Array.isArray(args.newChildNodes)) {
+          for (const child of args.newChildNodes) {
+            const childId = `node_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+            project.nodes.push({
+              id: childId,
+              parentId: node.id,
+              type: child.type || 'task',
+              label: child.label,
+              status: 'pending',
+              agentAssignment: {
+                mode: child.recommendedSkill ? 'subagent' : 'none',
+                skillName: child.recommendedSkill || null,
+                agentStatus: 'idle'
+              }
+            });
+          }
         }
 
-        node.notes = notes;
         await project.save();
-        return {
-          content: [{ type: "text", text: `Notes updated for node '${node.label}'.` }]
-        };
+        return { content: [{ type: "text", text: `Task result submitted for '${node.label}'. Status='${node.status}'.` }] };
+      }
+
+      case "list_skills": {
+        enforceAuth();
+        const diskSkills = await listInstalledSkills();
+        const text = diskSkills.map(s =>
+          `● ${s.displayName || s.name} (${s.name} v${s.version || '1.0.0'})\n  Role: ${s.agentRole}\n  Description: ${s.description}`
+        ).join("\n\n") || "No skills installed.";
+        return { content: [{ type: "text", text }] };
+      }
+
+      case "get_skill_manifest": {
+        enforceAuth();
+        const manifest = await loadSkillManifest(args.skillName);
+        return { content: [{ type: "text", text: manifest }] };
+      }
+
+      case "list_okf_documents": {
+        enforceAuth();
+        const docs = await readAllOKFDocuments({ type: args.type });
+        const text = docs.map(d =>
+          `[${d.type.toUpperCase()}] ${d.title}\n  Path: ${d.filePath}\n  Status: ${d.status}`
+        ).join("\n\n") || "No OKF documents found.";
+        return { content: [{ type: "text", text }] };
+      }
+
+      case "add_okf_document": {
+        enforceAuth('admin');
+        const slug = args.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        const doc = await OKFDocument.findOneAndUpdate(
+          { slug },
+          {
+            title: args.title,
+            slug,
+            type: args.type,
+            content: args.content,
+            projectId: args.projectId || null,
+            status: 'draft',
+            generated: true,
+            author: 'opencode'
+          },
+          { upsert: true, new: true }
+        );
+        return { content: [{ type: "text", text: `OKF document '${doc.title}' created (${doc._id}).` }] };
       }
 
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
   } catch (err) {
-    console.error(`Error in tool execution (${name}):`, err);
-    return {
-      isError: true,
-      content: [{ type: "text", text: `Error: ${err.message}` }]
-    };
+    return { isError: true, content: [{ type: "text", text: `Error: ${err.message}` }] };
   }
 });
 
-module.exports = server;
+export default server;

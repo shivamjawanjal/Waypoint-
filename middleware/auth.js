@@ -1,7 +1,8 @@
-const jwt = require('jsonwebtoken');
-const JWT_SECRET = process.env.JWT_SECRET || 'waypoint-dev-secret-change-in-prod';
+import jwt from 'jsonwebtoken';
 
-function authenticate(req, res, next) {
+export const JWT_SECRET = process.env.JWT_SECRET || 'waypoint-dev-secret-change-in-prod';
+
+export function authenticate(req, res, next) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Authentication required' });
@@ -16,7 +17,7 @@ function authenticate(req, res, next) {
   }
 }
 
-function requireRole(...roles) {
+export function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user || !roles.includes(req.user.role)) {
       return res.status(403).json({ error: 'Insufficient permissions' });
@@ -24,5 +25,3 @@ function requireRole(...roles) {
     next();
   };
 }
-
-module.exports = { authenticate, requireRole, JWT_SECRET };

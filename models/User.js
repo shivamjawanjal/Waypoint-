@@ -1,10 +1,10 @@
-const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 
 const UserSchema = new mongoose.Schema({
-  userId: { type: String, required: true, unique: true, trim: true },
-  name: { type: String, required: true, trim: true },
-  role: { type: String, enum: ['admin', 'user'], default: 'user' },
+  userId:   { type: String, required: true, unique: true, trim: true },
+  name:     { type: String, required: true, trim: true },
+  role:     { type: String, enum: ['admin', 'user'], default: 'user' },
   password: { type: String, required: true }
 }, { timestamps: true });
 
@@ -18,4 +18,4 @@ UserSchema.methods.comparePassword = async function(candidate) {
   return bcrypt.compare(candidate, this.password);
 };
 
-module.exports = mongoose.model('User', UserSchema);
+export default mongoose.model('User', UserSchema);

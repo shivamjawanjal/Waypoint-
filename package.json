@@ -1,20 +1,28 @@
 {
   "name": "waypoint",
-  "version": "1.0.0",
-  "description": "Turn an AI-generated implementation plan into a tracked mind map, backed by MongoDB Atlas.",
+  "version": "2.0.0",
+  "description": "AI Agent Orchestration Platform — manage projects, assign tasks to primary/subagents with skills, powered by LangGraph and Google OKF.",
   "main": "server.js",
+  "type": "module",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
     "mcp": "node mcp-stdio.js"
   },
   "dependencies": {
+    "@google/genai": "^2.13.0",
+    "@langchain/core": "^0.3.0",
+    "@langchain/google-genai": "^0.1.0",
+    "@langchain/groq": "^0.1.0",
+    "@langchain/langgraph": "^0.2.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+    "js-yaml": "^4.1.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^8.5.0"
+    "mongoose": "^8.5.0",
+    "uuid": "^10.0.0"
   }
 }

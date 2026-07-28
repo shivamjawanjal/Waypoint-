@@ -28,8 +28,9 @@ function clearAuth(){
 function isAdmin(){ return authUser && authUser.role === 'admin'; }
 function authHeaders(){ return authToken ? { 'Authorization': 'Bearer ' + authToken, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' }; }
 
-/* ============================= PREFS ============================= */
+/* ============================= PREFS & CONSTANTS ============================= */
 const PREFS_KEY = 'waypoint_prefs_v1';
+const NODE_W = 210, NODE_H = 60, COL_W = 270, ROW_H = 78;
 let prefs = loadPrefs();
 let projects = [];
 let currentView = 'empty';
@@ -548,20 +549,26 @@ function closeAddNodeModal() {
 }
 
 function updateAddNodeProviderFields() {
-  const provider = document.getElementById('anProvider').value;
-  document.getElementById('anApiKey').value = prefs.apiKeys[provider] || '';
+  const providerEl = document.getElementById('anProvider');
+  if(!providerEl) return;
+  const provider = providerEl.value;
+  const apiKeyEl = document.getElementById('anApiKey');
+  if(apiKeyEl) apiKeyEl.value = prefs.apiKeys[provider] || '';
+  const labelEl = document.getElementById('anApiKeyLabel');
+  const hintEl = document.getElementById('anProviderHint');
   if (provider === 'groq') {
-    document.getElementById('anApiKeyLabel').textContent = 'Groq API key';
-    document.getElementById('anApiKey').placeholder = 'gsk_...';
-    document.getElementById('anProviderHint').textContent = 'Free key: console.groq.com/keys';
+    if(labelEl) labelEl.textContent = 'Groq API key';
+    if(apiKeyEl) apiKeyEl.placeholder = 'gsk_...';
+    if(hintEl) hintEl.textContent = 'Free key: console.groq.com/keys';
   } else {
-    document.getElementById('anApiKeyLabel').textContent = 'Gemini API key';
-    document.getElementById('anApiKey').placeholder = 'AIza...';
-    document.getElementById('anProviderHint').textContent = 'Free key: aistudio.google.com/apikey';
+    if(labelEl) labelEl.textContent = 'Gemini API key';
+    if(apiKeyEl) apiKeyEl.placeholder = 'AIza...';
+    if(hintEl) hintEl.textContent = 'Free key: aistudio.google.com/apikey';
   }
 }
 
-document.getElementById('anProvider').onchange = updateAddNodeProviderFields;
+const anProviderEl = document.getElementById('anProvider');
+if (anProviderEl) anProviderEl.onchange = updateAddNodeProviderFields;
 
 document.getElementById('anUseAI').onchange = (e) => {
   document.getElementById('anAISubSection').style.display = e.target.checked ? 'block' : 'none';
@@ -745,28 +752,11 @@ function showView(v){
   document.getElementById('canvasView').style.display = v==='canvas' ? 'flex':'none';
 }
 
-function updateProviderFields(){
-  const provider = document.getElementById('provider').value;
-  prefs.lastProvider = provider;
-  document.getElementById('apiKey').value = prefs.apiKeys[provider] || '';
-  if(provider === 'groq'){
-    document.getElementById('apiKeyLabel').textContent = 'Groq API key';
-    document.getElementById('apiKey').placeholder = 'gsk_...';
-    document.getElementById('providerHint').textContent = 'Free key: console.groq.com/keys';
-  } else {
-    document.getElementById('apiKeyLabel').textContent = 'Gemini API key';
-    document.getElementById('apiKey').placeholder = 'AIza...';
-    document.getElementById('providerHint').textContent = 'Free key: aistudio.google.com/apikey';
-  }
-}
-document.getElementById('provider').onchange = updateProviderFields;
-
 function openNewPlanView(){
   document.getElementById('planName').value = '';
   document.getElementById('planText').value = '';
-  document.getElementById('provider').value = prefs.lastProvider || 'gemini';
-  updateProviderFields();
-  document.getElementById('errBox').style.display='none';
+  const errEl = document.getElementById('errBox');
+  if(errEl) errEl.style.display='none';
   showView('newplan');
 }
 
@@ -776,41 +766,39 @@ document.getElementById('cancelNewPlan').onclick = () => {
 };
 
 document.getElementById('generateBtn').onclick = async () => {
-  const name = document.getElementById('planName').value.trim();
+  const name = document.getElementById('planName').value.trim() || 'New OpenCode Plan';
   const planText = document.getElementById('planText').value.trim();
-  const provider = document.getElementById('provider').value;
-  const apiKey = document.getElementById('apiKey').value.trim();
-  const remember = document.getElementById('rememberKey').checked;
   const errBox = document.getElementById('errBox');
-  errBox.style.display='none';
-  if(!planText){ errBox.textContent='Paste the plan text first.'; errBox.style.display='block'; return; }
-  if(!apiKey){ errBox.textContent='An API key is required for ' + (provider==='groq'?'Groq (console.groq.com/keys)':'Gemini (aistudio.google.com/apikey)') + '.'; errBox.style.display='block'; return; }
+  if(errBox) errBox.style.display='none';
+  if(!planText){
+    if(errBox){ errBox.textContent='Paste the plan text first.'; errBox.style.display='block'; }
+    return;
+  }
 
   const btn = document.getElementById('generateBtn');
-  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Generating...';
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Structuring...';
   try{
-    const gem = await callAI(provider, planText, apiKey);
-    const draft = buildProjectFromGemini(name, planText, gem);
-    draft.provider = provider;
-    const saved = await apiCreate(draft);
-    projects.unshift(saved);
-    prefs.activeId = saved._id;
-    prefs.lastProvider = provider;
-    if(remember) prefs.apiKeys[provider] = apiKey;
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const created = await apiCreate({ name: slug, title: name, rawText: planText });
+
+    // Re-fetch project to load structured nodes parsed by server
+    const r = await apiFetch('/api/projects/' + created._id);
+    const updatedProj = await r.json();
+
+    const idx = projects.findIndex(p => p._id === updatedProj._id);
+    if(idx !== -1) projects[idx] = updatedProj;
+    else projects.unshift(updatedProj);
+
+    prefs.activeId = updatedProj._id;
     savePrefs();
-    pan = {x:40,y:40}; zoom = 1; selectedNodeId = null;
     renderSidebar();
     renderCanvas();
     showView('canvas');
   }catch(e){
-    let msg = e.message || String(e);
-    if(/Failed to fetch|NetworkError|CORS/i.test(msg)){
-      msg += '\n\nIf this is a network error reaching Gemini/Groq, check your internet connection and API key. If it mentions the Waypoint server itself, make sure `npm start` is still running.';
-    }
-    errBox.textContent = msg;
-    errBox.style.display='block';
+    if(errBox){ errBox.textContent = e.message; errBox.style.display = 'block'; }
   }finally{
-    btn.disabled = false; btn.textContent = 'Generate mind map';
+    btn.disabled = false;
+    btn.textContent = 'Structure Plan';
   }
 };
 
@@ -862,7 +850,6 @@ function renderSidebar(){
 function escapeHtml(s){ return (s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 /* ============================= LAYOUT + RENDER CANVAS ============================= */
-const NODE_W = 210, NODE_H = 60, COL_W = 270, ROW_H = 78;
 
 function activeProject(){ return projects.find(p => p._id === prefs.activeId); }
 
@@ -1186,6 +1173,232 @@ function renderDetail(){
     };
   }
 }
+
+/* ============================= AGENT ORCHESTRATION PLATFORM ============================= */
+
+let activeEventSource = null;
+
+async function runAgent() {
+  const project = activeProject();
+  if (!project) return alert('No active project');
+
+  const btn = document.getElementById('runAgentBtn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Running...';
+
+  // Open the activity log drawer
+  const drawer = document.getElementById('agentStreamDrawer');
+  if (drawer) drawer.style.display = 'flex';
+
+  const logBox = document.getElementById('agentStreamLogs');
+  if (logBox) {
+    logBox.innerHTML = '<div class="log-entry system">Initiating Supervisor Agent Run...</div>';
+  }
+
+  try {
+    const r = await apiFetch('/api/agents/run', {
+      method: 'POST',
+      body: JSON.stringify({ projectId: project._id })
+    });
+    const json = await r.json();
+
+    if (!r.ok) throw new Error(json.error || 'Failed to start agent');
+
+    // Subscribe to SSE live log
+    subscribeAgentStream(json.runId);
+
+  } catch (e) {
+    alert('Agent Run error: ' + e.message);
+    btn.disabled = false;
+    btn.textContent = '▶ Run Agent';
+  }
+}
+
+function subscribeAgentStream(runId) {
+  if (activeEventSource) activeEventSource.close();
+
+  const url = `/api/agents/runs/${runId}/stream?token=${encodeURIComponent(authToken)}`;
+  activeEventSource = new EventSource(url);
+
+  const logBox = document.getElementById('agentStreamLogs');
+  const btn = document.getElementById('runAgentBtn');
+
+  activeEventSource.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      if (!logBox) return;
+
+      if (data.type === 'step') {
+        const step = data.step;
+        const div = document.createElement('div');
+        div.className = `log-entry ${step.agentType === 'supervisor' ? 'supervisor' : 'worker'}`;
+        div.innerHTML = `<strong>[${(step.agentType || 'agent').toUpperCase()}]</strong> ${escapeHtml(step.input?.nodeLabel || step.input?.action || 'Processing step...')}`;
+        logBox.appendChild(div);
+        logBox.scrollTop = logBox.scrollHeight;
+      } else if (data.type === 'complete') {
+        const div = document.createElement('div');
+        div.className = 'log-entry system';
+        div.innerHTML = '✔ <strong>Agent Orchestration Complete!</strong> Reloading project...';
+        logBox.appendChild(div);
+
+        btn.disabled = false;
+        btn.textContent = '▶ Run Agent';
+        activeEventSource.close();
+
+        // Reload active project to reflect new nodes, status, and notes
+        apiList().then(list => {
+          projects = list;
+          renderCanvas();
+          if (selectedNodeId) renderDetail();
+        });
+      } else if (data.type === 'error') {
+        const div = document.createElement('div');
+        div.className = 'log-entry error';
+        div.innerHTML = `✘ <strong>Error:</strong> ${escapeHtml(data.message)}`;
+        logBox.appendChild(div);
+
+        btn.disabled = false;
+        btn.textContent = '▶ Run Agent';
+        activeEventSource.close();
+      }
+    } catch (e) {}
+  };
+
+  activeEventSource.onerror = () => {
+    btn.disabled = false;
+    btn.textContent = '▶ Run Agent';
+    if (activeEventSource) activeEventSource.close();
+  };
+}
+
+async function assignNodeAgent(nodeId, mode, skillName) {
+  const project = activeProject();
+  if (!project) return;
+
+  try {
+    const r = await apiFetch('/api/agents/assign', {
+      method: 'POST',
+      body: JSON.stringify({ projectId: project._id, nodeId, mode, skillName })
+    });
+    if (!r.ok) throw new Error('Failed to assign agent');
+
+    // Update local state
+    const node = project.nodes.find(n => n.id === nodeId);
+    if (node) {
+      node.agentAssignment = { mode, skillName, agentStatus: 'idle' };
+    }
+    renderCanvas();
+    renderDetail();
+  } catch (e) {
+    alert('Assignment error: ' + e.message);
+  }
+}
+
+// ── SKILL REGISTRY MODAL ───────────────────────────────────────────────────
+
+async function openSkillRegistryModal() {
+  const modal = document.getElementById('skillModal');
+  const list = document.getElementById('skillList');
+  if (!modal || !list) return;
+
+  modal.classList.add('open');
+  list.innerHTML = '<div style="color:var(--text-faint);">Loading skills...</div>';
+
+  try {
+    const r = await apiFetch('/api/skills');
+    const skills = await r.json();
+
+    list.innerHTML = skills.map(s => `
+      <div class="skill-card">
+        <div class="skill-card-header">
+          <span class="skill-title">${escapeHtml(s.displayName || s.name)} <code>v${s.version || '1.0.0'}</code></span>
+          <span class="role-chip ${s.agentRole}">${s.agentRole || 'subagent'}</span>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-dim);">${escapeHtml(s.description || 'No description.')}</div>
+        <div style="margin-top:6px; font-size:10px; font-family:'JetBrains Mono',monospace; color:var(--text-faint);">
+          Tags: ${(s.tags || []).map(t => `#${t}`).join(' ')}
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    list.innerHTML = `<div style="color:var(--danger);">Error loading skills: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+// ── OKF KNOWLEDGE BROWSER MODAL ───────────────────────────────────────────
+
+async function openOkfModal(filterType = '') {
+  const modal = document.getElementById('okfModal');
+  const list = document.getElementById('okfList');
+  if (!modal || !list) return;
+
+  modal.classList.add('open');
+  list.innerHTML = '<div style="color:var(--text-faint);">Loading OKF knowledge base...</div>';
+
+  try {
+    const url = filterType ? `/api/okf?type=${filterType}` : '/api/okf';
+    const r = await apiFetch(url);
+    const docs = await r.json();
+
+    list.innerHTML = docs.map(d => `
+      <div class="okf-card">
+        <div class="okf-card-header">
+          <span class="okf-title">[${(d.type || 'concept').toUpperCase()}] ${escapeHtml(d.title)}</span>
+          <span class="okf-chip" style="background:${d.status==='verified'?'rgba(16,185,129,0.2)':'rgba(245,158,11,0.2)'}; color:${d.status==='verified'?'#6ee7b7':'#fcd34d'};">
+            ${d.status || 'draft'} ${d.verified ? '✔' : ''}
+          </span>
+        </div>
+        <div style="font-size:11.5px; color:var(--text-dim); line-height:1.4; max-height:80px; overflow:hidden;">
+          ${escapeHtml((d.content || '').substring(0, 180))}...
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    list.innerHTML = `<div style="color:var(--danger);">Error loading OKF docs: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+/* Event listeners for Agent Platform UI */
+document.addEventListener('DOMContentLoaded', () => {
+  const runBtn = document.getElementById('runAgentBtn');
+  if (runBtn) runBtn.onclick = runAgent;
+
+  const toggleStreamBtn = document.getElementById('toggleStreamBtn');
+  if (toggleStreamBtn) {
+    toggleStreamBtn.onclick = () => {
+      const drawer = document.getElementById('agentStreamDrawer');
+      if (drawer) drawer.style.display = drawer.style.display === 'none' ? 'flex' : 'none';
+    };
+  }
+
+  const closeDrawerBtn = document.getElementById('closeDrawerBtn');
+  if (closeDrawerBtn) {
+    closeDrawerBtn.onclick = () => {
+      const drawer = document.getElementById('agentStreamDrawer');
+      if (drawer) drawer.style.display = 'none';
+    };
+  }
+
+  const openSkillBtn = document.getElementById('openSkillRegistryBtn');
+  if (openSkillBtn) openSkillBtn.onclick = openSkillRegistryModal;
+
+  const closeSkillBtn = document.getElementById('closeSkillModal');
+  if (closeSkillBtn) closeSkillBtn.onclick = () => document.getElementById('skillModal').classList.remove('open');
+
+  const openOkfBtn = document.getElementById('openOkfBrowserBtn');
+  if (openOkfBtn) openOkfBtn.onclick = () => openOkfModal('');
+
+  const closeOkfBtn = document.getElementById('closeOkfModal');
+  if (closeOkfBtn) closeOkfBtn.onclick = () => document.getElementById('okfModal').classList.remove('open');
+
+  document.querySelectorAll('.okf-tab').forEach(btn => {
+    btn.onclick = (e) => {
+      document.querySelectorAll('.okf-tab').forEach(b => b.classList.remove('active'));
+      e.target.classList.add('active');
+      openOkfModal(e.target.dataset.type || '');
+    };
+  });
+});
 
 /* ============================= INIT ============================= */
 async function initApp(){

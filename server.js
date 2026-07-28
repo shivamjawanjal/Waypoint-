@@ -1,14 +1,28 @@
-require('dotenv').config();
-const path = require('path');
-const express = require('express');
-const cors = require('cors');
-const mongoose = require('mongoose');
-const jwt = require('jsonwebtoken');
-const Project = require('./models/Project');
-const User = require('./models/User');
-const { authenticate, requireRole, JWT_SECRET } = require('./middleware/auth');
-const mcpServer = require('./mcpServer');
-const { SSEServerTransport } = require('@modelcontextprotocol/sdk/server/sse.js');
+import 'dotenv/config';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import express from 'express';
+import cors from 'cors';
+import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
+import { v4 as uuidv4 } from 'uuid';
+
+import Project from './models/Project.js';
+import User from './models/User.js';
+import AgentRun from './models/AgentRun.js';
+import Skill from './models/Skill.js';
+import OKFDocument from './models/OKFDocument.js';
+
+import { authenticate, requireRole, JWT_SECRET } from './middleware/auth.js';
+import mcpServer from './mcpServer.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+
+import { runAgentOrchestrator, agentEvents } from './agent/graph.js';
+import { listInstalledSkills } from './agent/skillRouter.js';
+import { readAllOKFDocuments } from './agent/okf/reader.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -25,7 +39,6 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // ---- Auth routes ----
 
-// Check if first-run setup is needed or signup is enabled
 app.get('/api/auth/status', async (req, res) => {
   try {
     const count = await User.countDocuments();
@@ -38,7 +51,6 @@ app.get('/api/auth/status', async (req, res) => {
   }
 });
 
-// First-run admin creation
 app.post('/api/auth/setup', async (req, res) => {
   try {
     const count = await User.countDocuments();
@@ -57,7 +69,6 @@ app.post('/api/auth/setup', async (req, res) => {
   }
 });
 
-// Self-signup with invite code
 app.post('/api/auth/signup', async (req, res) => {
   try {
     const inviteCodeConfig = process.env.INVITE_CODE;
@@ -67,15 +78,10 @@ app.post('/api/auth/signup', async (req, res) => {
 
     const { userId, name, password, inviteCode } = req.body;
     if (!userId || !name || !password || !inviteCode) {
-      return res.status(400).json({ error: 'All fields (userId, name, password, and inviteCode) are required' });
+      return res.status(400).json({ error: 'All fields are required' });
     }
-
     if (inviteCode.trim() !== inviteCodeConfig.trim()) {
       return res.status(400).json({ error: 'Invalid invite code' });
-    }
-
-    if (password.length < 4) {
-      return res.status(400).json({ error: 'Password must be at least 4 characters' });
     }
 
     const user = await User.create({ userId: userId.trim(), name: name.trim(), role: 'user', password });
@@ -87,7 +93,6 @@ app.post('/api/auth/signup', async (req, res) => {
   }
 });
 
-// Login
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { userId, password } = req.body;
@@ -106,7 +111,6 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-
 // ---- User management (admin only) ----
 
 app.get('/api/users', authenticate, requireRole('admin'), async (req, res) => {
@@ -122,7 +126,6 @@ app.post('/api/users', authenticate, requireRole('admin'), async (req, res) => {
   try {
     const { userId, name, role, password } = req.body;
     if (!userId || !name || !password) return res.status(400).json({ error: 'userId, name, and password are required' });
-    if (password.length < 4) return res.status(400).json({ error: 'Password must be at least 4 characters' });
 
     const user = await User.create({
       userId: userId.trim(),
@@ -152,7 +155,7 @@ app.delete('/api/users/:userId', authenticate, requireRole('admin'), async (req,
   }
 });
 
-// ---- Project routes (auth-protected) ----
+// ---- Project routes ----
 
 app.get('/api/projects', authenticate, async (req, res) => {
   try {
@@ -205,29 +208,172 @@ app.delete('/api/projects/:id', authenticate, requireRole('admin'), async (req, 
   }
 });
 
+// ── AGENT ORCHESTRATION ROUTES ───────────────────────────────────────────────
+
+// Assign task node to Primary or Subagent
+app.post('/api/agents/assign', authenticate, async (req, res) => {
+  try {
+    const { projectId, nodeId, mode, skillName } = req.body;
+    if (!projectId || !nodeId || !mode) {
+      return res.status(400).json({ error: 'projectId, nodeId, and mode are required' });
+    }
+
+    const project = await Project.findById(projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const node = project.nodes.find(n => n.id === nodeId);
+    if (!node) return res.status(404).json({ error: 'Node not found' });
+
+    node.agentAssignment = {
+      mode, // 'none' | 'primary' | 'subagent'
+      skillName: mode === 'subagent' ? (skillName || 'coder') : null,
+      agentStatus: 'idle',
+      assignedAt: new Date()
+    };
+
+    await project.save();
+    res.json({ success: true, node });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Trigger a Supervisor Agent Run
+app.post('/api/agents/run', authenticate, async (req, res) => {
+  try {
+    const { projectId, targetNodeIds } = req.body;
+    if (!projectId) return res.status(400).json({ error: 'projectId is required' });
+
+    const runId = uuidv4();
+    // Fire and forget agent execution asynchronously
+    runAgentOrchestrator({
+      projectId,
+      runId,
+      userId: req.user.userId,
+      targetNodeIds: targetNodeIds || []
+    }).catch(console.error);
+
+    res.json({ runId, status: 'queued', message: 'Supervisor Agent Run started' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// List Agent Runs for a Project
+app.get('/api/agents/runs/:projectId', authenticate, async (req, res) => {
+  try {
+    const runs = await AgentRun.find({ projectId: req.params.projectId }).sort({ createdAt: -1 }).limit(20);
+    res.json(runs);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SSE Live Stream for an Agent Run
+app.get('/api/agents/runs/:runId/stream', authenticate, (req, res) => {
+  const { runId } = req.params;
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+
+  const onEvent = (data) => {
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+
+  agentEvents.on(`run:${runId}`, onEvent);
+
+  req.on('close', () => {
+    agentEvents.off(`run:${runId}`, onEvent);
+  });
+});
+
+// ── SKILL REGISTRY ROUTES ───────────────────────────────────────────────────
+
+// List all installed skills (merges disk + MongoDB registry)
+app.get('/api/skills', authenticate, async (req, res) => {
+  try {
+    const diskSkills = await listInstalledSkills();
+    const dbSkills = await Skill.find();
+
+    const mergedMap = new Map();
+    for (const s of diskSkills) mergedMap.set(s.name, { ...s, installed: true, source: 'builtin' });
+    for (const s of dbSkills) {
+      mergedMap.set(s.name, { ...mergedMap.get(s.name), ...s.toObject(), installed: true });
+    }
+
+    res.json(Array.from(mergedMap.values()));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Register or reload a skill
+app.post('/api/skills/register', authenticate, requireRole('admin'), async (req, res) => {
+  try {
+    const { name, path, status } = req.body;
+    const skill = await Skill.findOneAndUpdate(
+      { name },
+      { name, path, enabled: status !== 'disabled', installedAt: new Date() },
+      { upsert: true, new: true }
+    );
+    res.json(skill);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ── OKF KNOWLEDGE ROUTES ───────────────────────────────────────────────────
+
+// List OKF Documents
+app.get('/api/okf', authenticate, async (req, res) => {
+  try {
+    const diskDocs = await readAllOKFDocuments({ type: req.query.type });
+    const dbDocs = await OKFDocument.find(req.query.type ? { type: req.query.type } : {});
+
+    // Merge disk OKF files with database OKF records
+    const map = new Map();
+    for (const d of diskDocs) map.set(d.filePath || d.title, d);
+    for (const d of dbDocs) map.set(d.slug, { ...d.toObject(), title: d.title });
+
+    res.json(Array.from(map.values()));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Verify OKF Document (trust signal update)
+app.post('/api/okf/verify/:id', authenticate, requireRole('admin'), async (req, res) => {
+  try {
+    const doc = await OKFDocument.findByIdAndUpdate(
+      req.params.id,
+      { verified: true, status: 'verified', verifiedAt: new Date(), verifiedBy: req.user.userId },
+      { new: true }
+    );
+    res.json(doc);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // ---- MCP SSE Routes ----
 const mcpTransports = new Map();
 
-// JWT Authentication middleware for MCP endpoints (GET sse and POST messages)
 const authenticateMcp = (req, res, next) => {
   const authHeader = req.headers.authorization;
   const queryToken = req.query.token;
-  
   let token = null;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.slice(7).trim();
   } else if (queryToken) {
     token = queryToken.trim();
   }
-  
-  if (!token) {
-    return res.status(401).json({ error: 'Authentication required: JWT token must be provided via Authorization header or ?token query parameter.' });
-  }
-  
+  if (!token) return res.status(401).json({ error: 'Authentication required' });
+
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     req.user = decoded;
-    req.auth = decoded; // Propagates as authInfo in the MCP transport
+    req.auth = decoded;
     next();
   } catch (err) {
     return res.status(401).json({ error: 'Invalid or expired JWT token' });
@@ -237,18 +383,13 @@ const authenticateMcp = (req, res, next) => {
 app.get('/mcp/sse', authenticateMcp, async (req, res) => {
   const transport = new SSEServerTransport('/mcp/messages', res);
   mcpTransports.set(transport.sessionId, transport);
-  
-  res.on('close', () => {
-    mcpTransports.delete(transport.sessionId);
-  });
-  
+  res.on('close', () => { mcpTransports.delete(transport.sessionId); });
   await mcpServer.connect(transport);
 });
 
 app.post('/mcp/messages', authenticateMcp, async (req, res) => {
   const sessionId = req.query.sessionId;
   const transport = mcpTransports.get(sessionId);
-  
   if (transport) {
     await transport.handlePostMessage(req, res, req.body);
   } else {
@@ -256,7 +397,7 @@ app.post('/mcp/messages', authenticateMcp, async (req, res) => {
   }
 });
 
-// Fallback: serve the app for any other route
+// Fallback: serve the SPA index.html
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
@@ -265,14 +406,12 @@ mongoose.connect(MONGODB_URI)
   .then(() => {
     console.log('Connected to MongoDB Atlas');
     if (process.env.NODE_ENV !== 'production' || !process.env.VERCEL) {
-      app.listen(PORT, () => console.log(`Waypoint running at http://localhost:${PORT}`));
+      app.listen(PORT, () => console.log(`Waypoint Agent Platform running at http://localhost:${PORT}`));
     }
   })
   .catch(err => {
     console.error('MongoDB connection failed:', err.message);
-    if (!process.env.VERCEL) {
-      process.exit(1);
-    }
+    if (!process.env.VERCEL) process.exit(1);
   });
 
-module.exports = app;
+export default app;

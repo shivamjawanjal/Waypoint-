@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Waypoint — Blueprint your build</title>
+  <title>Waypoint — OpenCode Agent Management Platform</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
@@ -20,7 +20,7 @@
 
     <div id="loginView">
       <h2>Way<span style="color:var(--trace)">point</span></h2>
-      <div class="auth-sub">Sign in to your account</div>
+      <div class="auth-sub">OpenCode Agent Management & Mind Map Platform</div>
       <div id="loginErr" class="err-box"></div>
       <label class="field-label">User ID</label>
       <input type="text" id="loginUserId" placeholder="e.g. john-dev">
@@ -84,6 +84,38 @@
   </div>
 </div>
 
+<!-- ==================== SKILL REGISTRY MODAL ==================== -->
+<div id="skillModal" class="modal">
+  <div class="modal-card" style="max-width: 650px;">
+    <h3>⚡ OpenCode Skill Registry <button class="close-modal" id="closeSkillModal">&times;</button></h3>
+    <div style="font-size:12px; color:var(--text-secondary); margin-bottom:14px;">
+      OpenCode skills define specialized role instructions (OpenCode / <code>skills.sh</code> standard).
+    </div>
+    <div id="skillList" style="display:flex; flex-direction:column; gap:10px; max-height:400px; overflow-y:auto; margin-bottom:14px;"></div>
+    <div style="padding-top:12px; border-top:1px solid var(--border); font-size:11px; color:var(--text-faint);">
+      Install skills via CLI: <code>./skill.sh install &lt;name-or-url&gt;</code>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== OKF KNOWLEDGE BROWSER MODAL ==================== -->
+<div id="okfModal" class="modal">
+  <div class="modal-card" style="max-width: 700px;">
+    <h3>📚 Google OKF Knowledge Base (v0.2) <button class="close-modal" id="closeOkfModal">&times;</button></h3>
+    <div style="font-size:12px; color:var(--text-secondary); margin-bottom:14px;">
+      Structured domain definitions, data schemas, and runbooks consumed by OpenCode workers.
+    </div>
+    <div id="okfFilterRow" style="display:flex; gap:8px; margin-bottom:12px;">
+      <button class="okf-tab active" data-type="">All</button>
+      <button class="okf-tab" data-type="concept">Concepts</button>
+      <button class="okf-tab" data-type="schema">Schemas</button>
+      <button class="okf-tab" data-type="runbook">Runbooks</button>
+      <button class="okf-tab" data-type="signal">Signals</button>
+    </div>
+    <div id="okfList" style="display:flex; flex-direction:column; gap:10px; max-height:420px; overflow-y:auto;"></div>
+  </div>
+</div>
+
 <!-- ==================== ADD NODE MODAL ==================== -->
 <div id="addNodeModal" class="modal">
   <div class="modal-card">
@@ -93,36 +125,22 @@
         <label class="field-label">Node Title / Label</label>
         <input type="text" id="anLabel" placeholder="e.g. Database Migrations">
       </div>
-      
-      <div class="remember-row" style="margin: 10px 0 16px; display:flex; align-items:center; gap:8px;">
-        <input type="checkbox" id="anUseAI" style="width:14px; height:14px; accent-color:var(--trace); cursor:pointer;">
-        <label for="anUseAI" style="font-weight:600; color:var(--trace); font-size:12px; cursor:pointer; user-select:none;">Break down this node using AI</label>
+
+      <div class="field">
+        <label class="field-label">Assign Subagent Skill</label>
+        <select id="anAgentSkill" style="width:100%; background:var(--bg-panel-2); border:1px solid var(--border); color:var(--text-primary); border-radius:4px; padding:9px 10px; font-family:'JetBrains Mono',monospace; font-size:12px; outline:none; height:40px;">
+          <option value="none">Manual / Unassigned</option>
+          <option value="primary">Primary Agent (Supervisor)</option>
+          <option value="subagent:planner">Subagent: Strategic Planner</option>
+          <option value="subagent:researcher">Subagent: Knowledge Researcher</option>
+          <option value="subagent:coder">Subagent: Software Engineer</option>
+          <option value="subagent:reviewer">Subagent: Code Reviewer</option>
+          <option value="subagent:tester">Subagent: QA Engineer</option>
+          <option value="subagent:devops">Subagent: DevOps Engineer</option>
+        </select>
       </div>
-      
-      <div id="anAISubSection" style="display:none; margin-top:15px; padding-top:15px; border-top:1px solid var(--border);">
-        <div class="field">
-          <label class="field-label">Description / Scope of work for AI</label>
-          <textarea id="anDescription" placeholder="Describe what this node should accomplish (e.g., write database schemas, add profiles table, configure migrations script)..." style="height:80px;"></textarea>
-        </div>
-        
-        <div class="row2" style="display:flex; gap:10px; margin-bottom:14px;">
-          <div class="field" style="flex: 0 0 120px; margin-bottom:0;">
-            <label class="field-label">AI provider</label>
-            <select id="anProvider" style="width:100%; background:var(--bg-panel-2); border:1px solid var(--border); color:var(--text-primary); border-radius:4px; padding:9px 10px; font-family:'JetBrains Mono',monospace; font-size:12px; outline:none; height:40px;">
-              <option value="gemini">Gemini</option>
-              <option value="groq">Groq</option>
-            </select>
-          </div>
-          <div class="field" style="flex:1; margin-bottom:0;">
-            <label class="field-label" id="anApiKeyLabel">Gemini API key</label>
-            <input type="password" id="anApiKey" placeholder="AIza..." style="margin-bottom:0; height:40px;">
-          </div>
-        </div>
-        <div style="font-size:11px; color:var(--text-faint); margin-top:6px; margin-bottom:14px; font-family:'JetBrains Mono',monospace;" id="anProviderHint">Free key: aistudio.google.com/apikey</div>
-      </div>
-      
-      <div id="anErr" class="err-box" style="display:none; background:rgba(232, 97, 90, 0.1); border:1px solid var(--danger); color:#ffb4ae; padding:8px 10px; border-radius:4px; font-size:11px; margin-bottom:12px; font-family:'JetBrains Mono',monospace;"></div>
-      
+
+      <div id="anErr" class="err-box" style="display:none;"></div>
       <button id="anAddBtn" class="btn-primary">Add Node</button>
     </div>
   </div>
@@ -134,7 +152,7 @@
   <div id="sidebar">
     <div class="brand">
       <div class="brand-title">Way<span>point</span></div>
-      <div class="brand-sub">blueprint your build, one milestone at a time</div>
+      <div class="brand-sub">OpenCode Agent Management Harness</div>
     </div>
     <div class="user-bar">
       <div class="user-info">
@@ -143,53 +161,41 @@
       </div>
       <button id="logoutBtn">logout</button>
     </div>
-    <button id="newPlanBtn">+ New plan</button>
+
+    <button id="newPlanBtn">+ New Plan</button>
     <div id="projectList"></div>
-    <button id="manageUsersBtn">Manage users</button>
-    <div class="sidebar-foot">synced to MongoDB Atlas</div>
+
+    <div class="sidebar-agent-menu">
+      <button id="openSkillRegistryBtn" class="side-btn">⚡ Skill Registry</button>
+      <button id="openOkfBrowserBtn" class="side-btn">📚 OKF Knowledge</button>
+      <button id="manageUsersBtn" class="side-btn">👥 Manage Users</button>
+    </div>
+
+    <div class="sidebar-foot">🔌 OpenCode MCP Active</div>
   </div>
 
   <div id="main">
     <div id="emptyState" class="empty-state" style="display:none;">
-      <h2>No plan open</h2>
-      <p>Paste an AI-generated implementation plan (milestones, phases, files) and Waypoint will turn it into a trackable mind map — with the small quality-gate steps kept in, so nothing gets forgotten milestone to milestone.</p>
+      <h2>No project open</h2>
+      <p>Create a plan or select an existing project from the sidebar to assign tasks to OpenCode subagents.</p>
     </div>
 
     <div id="newPlanView" style="display:none;">
       <div class="form-card">
-        <h2>New plan</h2>
-        <div class="hint">Paste the raw plan text (e.g. from ChatGPT, Claude, Gemini, Grok — the milestone/phase breakdown, file lists, CTO notes, all of it). Gemini will structure it into phases → milestones → files → tasks, and infer the small checklist steps (lint, tests, review, merge, edge cases) that are easy to forget.</div>
+        <h2>New Plan / Project</h2>
+        <div class="hint">Paste your raw Markdown plan or requirements. Waypoint will structure it into phases, milestones, files, and tasks with OpenCode skill recommendations.</div>
 
         <div class="field">
           <label class="field-label">Plan name</label>
-          <input type="text" id="planName" placeholder="e.g. Timeline Generator — TASK-013">
+          <input type="text" id="planName" placeholder="e.g. Auth System — TASK-001">
         </div>
 
         <div class="field">
-          <label class="field-label">Plan text</label>
-          <textarea id="planText" placeholder="Paste the full AI-generated plan here..."></textarea>
+          <label class="field-label">Plan text / Scope</label>
+          <textarea id="planText" placeholder="Paste full Markdown plan or requirements here..."></textarea>
         </div>
 
-        <div class="row2">
-          <div class="field" style="max-width:180px;">
-            <label class="field-label">AI provider</label>
-            <select id="provider" style="width:100%; background:var(--bg-panel); border:1px solid var(--border); color:var(--text-primary); border-radius:4px; padding:10px 12px; font-family:'JetBrains Mono',monospace; font-size:12.5px;">
-              <option value="gemini">Gemini (free tier)</option>
-              <option value="groq">Groq (fast, free tier)</option>
-            </select>
-          </div>
-          <div class="field">
-            <label class="field-label" id="apiKeyLabel">Gemini API key</label>
-            <input type="password" id="apiKey" placeholder="AIza...">
-          </div>
-        </div>
-        <div class="remember-row">
-          <input type="checkbox" id="rememberKey" checked>
-          <label for="rememberKey">Remember key in this browser</label>
-        </div>
-        <div style="font-size:11px; color:var(--text-faint); margin-top:6px;" id="providerHint">Free key: aistudio.google.com/apikey</div>
-
-        <button id="generateBtn">Generate mind map</button>
+        <button id="generateBtn">Structure Plan</button>
         <button class="top-btn" id="cancelNewPlan" style="margin-left:8px; margin-top:18px;">Cancel</button>
         <div id="errBox" style="display:none;" class="err-box"></div>
       </div>
@@ -207,13 +213,29 @@
           <button id="filterMine">My tasks</button>
         </div>
         <div id="saveStatus" style="font-size:10.5px; color:var(--text-faint); font-family:'JetBrains Mono',monospace; min-width:70px;"></div>
+
+        <!-- AGENT RUN ACTION -->
+        <button id="runAgentBtn" class="top-btn btn-agent-run">▶ Run OpenCode Pass</button>
+        <button id="toggleStreamBtn" class="top-btn">📡 Activity Log</button>
         <button class="top-btn" id="addRootBtn">+ Node</button>
-        <button class="top-btn" id="exportBtn">Export JSON</button>
+        <button class="top-btn" id="exportBtn">Export</button>
         <button class="top-btn" id="resetViewBtn">Reset view</button>
       </div>
+
       <div id="canvasScroll">
         <div id="canvasInner">
           <svg id="edgeLayer"></svg>
+        </div>
+      </div>
+
+      <!-- AGENT ACTIVITY STREAM DRAWER -->
+      <div id="agentStreamDrawer" class="agent-drawer" style="display:none;">
+        <div class="agent-drawer-header">
+          <span>⚡ Live OpenCode Activity Stream</span>
+          <button id="closeDrawerBtn" class="close-modal">&times;</button>
+        </div>
+        <div id="agentStreamLogs" class="agent-log-container">
+          <div class="log-entry system">OpenCode MCP Engine ready. Click "▶ Run OpenCode Pass" or control directly via OpenCode CLI.</div>
         </div>
       </div>
     </div>
