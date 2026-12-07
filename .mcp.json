@@ -2,9 +2,9 @@
   "mcpServers": {
     "waypoint": {
       "command": "node",
-      "args": ["d:/planner/mcp-stdio.js"],
+      "args": ["mcp-stdio.js"],
       "env": {
-        "MONGODB_URI": "mongodb+srv://shivamjpatil2007:changeMe@cluster0.6hbppqx.mongodb.net/waypoint?retryWrites=true&w=majority&appName=Cluster0"
+        "MONGODB_URI": "${MONGODB_URI}"
       }
     }
   }

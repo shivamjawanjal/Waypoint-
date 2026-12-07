@@ -1,6 +1,10 @@
 #!/usr/bin/env node
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
+
+// Load .env from this repo, not from whatever directory the agent launched us in.
+dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)) });
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import server from "./mcpServer.js";
 

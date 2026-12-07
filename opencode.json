@@ -1,2 +1,10 @@
 {
-  "$schema": "https://opencode.ai/config.json",}
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "waypoint": {
+      "type": "local",
+      "command": ["node", "mcp-stdio.js"],
+      "enabled": true
+    }
+  }
+}

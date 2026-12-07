@@ -1,5 +1,8 @@
 import jwt from 'jsonwebtoken';
 
+if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
+  throw new Error('JWT_SECRET must be set in production (refusing to start with the dev default).');
+}
 export const JWT_SECRET = process.env.JWT_SECRET || 'waypoint-dev-secret-change-in-prod';
 
 export function authenticate(req, res, next) {
