@@ -14,7 +14,8 @@ import Skill from './models/Skill.js';
 import OKFDocument from './models/OKFDocument.js';
 
 import { authenticate, requireRole, JWT_SECRET } from './middleware/auth.js';
-import mcpServer from './mcpServer.js';
+import { createWaypointServer } from './mcpServer.js';
+import { MongoStore } from './lib/mongoStore.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 
 import { runAgentOrchestrator, resumeAgentRun, agentEvents } from './agent/graph.js';
@@ -549,11 +550,18 @@ const authenticateMcp = (req, res, next) => {
   }
 };
 
+const mcpStore = new MongoStore();
+
 app.get('/mcp/sse', authenticateMcp, async (req, res) => {
   const transport = new SSEServerTransport('/mcp/messages', res);
+  // One MCP server per SSE session: the SDK server holds a single transport.
+  const mcp = createWaypointServer({ store: mcpStore });
   mcpTransports.set(transport.sessionId, transport);
-  res.on('close', () => { mcpTransports.delete(transport.sessionId); });
-  await mcpServer.connect(transport);
+  res.on('close', () => {
+    mcpTransports.delete(transport.sessionId);
+    mcp.close().catch(() => {});
+  });
+  await mcp.connect(transport);
 });
 
 app.post('/mcp/messages', authenticateMcp, async (req, res) => {

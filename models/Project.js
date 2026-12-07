@@ -48,6 +48,12 @@ const ProjectSchema = new mongoose.Schema({
   description: { type: String, default: '' },
   objectives:  { type: [String], default: [] },  // project-level objectives (OKR-style)
   rawText:     { type: String, default: '' },
+
+  // Quality gates agents run before marking a task done (e.g. ['lint', 'tests']).
+  // Shown in wp_brief / wp_next. The graph itself lives in the GraphNode collection.
+  gates:       { type: [String], default: [] },
+
+  // LEGACY (v2) node tree — still read by the web UI. New agent work uses GraphNode.
   nodes:       { type: [NodeSchema], default: [] },
 
   // ── MD Workspace ─────────────────────────────────────────────────────────
