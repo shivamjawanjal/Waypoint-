@@ -48,7 +48,7 @@ task instead of being copied onto each one.
 ```bash
 npm install
 cp .env.example .env        # set MONGODB_URI (Atlas) — and JWT_SECRET for the web server
-npm test                    # 46 tests, no database needed
+npm test                    # no database needed
 ```
 
 ### Connect a project to Waypoint
@@ -111,7 +111,8 @@ suit serverless platforms; for local agents the stdio server is the simplest opt
 ## Tests
 
 `npm test` runs unit tests for the graph engine, outline parser, tools, installer and
-migration, plus end-to-end MCP round-trips through the SDK's in-memory transport. The
+migration, plus end-to-end MCP round-trips over the SDK's in-memory transport and over
+real SSE connections (including the admin-only-writes rule). The
 MongoDB layer (`lib/mongoStore.js`) is a thin adapter over the same interface; the tests
 use an in-memory store, so verify the Atlas path once with your own database
 (see "First run" below).

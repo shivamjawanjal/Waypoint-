@@ -14,9 +14,8 @@ import Skill from './models/Skill.js';
 import OKFDocument from './models/OKFDocument.js';
 
 import { authenticate, requireRole, JWT_SECRET } from './middleware/auth.js';
-import { createWaypointServer } from './mcpServer.js';
 import { MongoStore } from './lib/mongoStore.js';
-import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+import { mountMcpSse } from './lib/mcpSse.js';
 
 import { runAgentOrchestrator, resumeAgentRun, agentEvents } from './agent/graph.js';
 import { listInstalledSkills } from './agent/skillRouter.js';
@@ -526,53 +525,8 @@ app.get('/api/agents/registry', authenticate, async (req, res) => {
 });
 
 
-// ---- MCP SSE Routes ----
-const mcpTransports = new Map();
-
-const authenticateMcp = (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  const queryToken = req.query.token;
-  let token = null;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.slice(7).trim();
-  } else if (queryToken) {
-    token = queryToken.trim();
-  }
-  if (!token) return res.status(401).json({ error: 'Authentication required' });
-
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    req.user = decoded;
-    req.auth = decoded;
-    next();
-  } catch (err) {
-    return res.status(401).json({ error: 'Invalid or expired JWT token' });
-  }
-};
-
-const mcpStore = new MongoStore();
-
-app.get('/mcp/sse', authenticateMcp, async (req, res) => {
-  const transport = new SSEServerTransport('/mcp/messages', res);
-  // One MCP server per SSE session: the SDK server holds a single transport.
-  const mcp = createWaypointServer({ store: mcpStore });
-  mcpTransports.set(transport.sessionId, transport);
-  res.on('close', () => {
-    mcpTransports.delete(transport.sessionId);
-    mcp.close().catch(() => {});
-  });
-  await mcp.connect(transport);
-});
-
-app.post('/mcp/messages', authenticateMcp, async (req, res) => {
-  const sessionId = req.query.sessionId;
-  const transport = mcpTransports.get(sessionId);
-  if (transport) {
-    await transport.handlePostMessage(req, res, req.body);
-  } else {
-    res.status(400).send('Session not found');
-  }
-});
+// ---- MCP SSE Routes (remote agents) ----
+mountMcpSse(app, { store: new MongoStore(), jwtSecret: JWT_SECRET });
 
 // Fallback: serve the SPA index.html
 app.get('*', (req, res) => {
