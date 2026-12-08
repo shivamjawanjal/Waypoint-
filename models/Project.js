@@ -32,8 +32,8 @@ const NodeSchema = new mongoose.Schema({
 
 // ── MD Workspace File ─────────────────────────────────────────────────────────
 // Each project has a virtual workspace of named .md files stored in MongoDB.
-// OpenCode reads/writes these via MCP tools (write_project_file, read_project_file).
-// Vercel-safe: no disk writes needed.
+// LEGACY (v2): the MCP server no longer reads or writes these; agent memory is the
+// GraphNode collection (wp_* tools). Kept so existing data and the web UI keep working.
 const MdFileSchema = new mongoose.Schema({
   slug:      { type: String, required: true },   // e.g. 'requirements', 'notes', 'graph'
   filename:  { type: String, required: true },   // e.g. 'requirements.md'

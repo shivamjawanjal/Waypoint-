@@ -1,90 +1,126 @@
 # Waypoint
 
-Paste an AI-generated implementation plan → get a trackable mind map, with the small
-quality-gate steps (lint, tests, review, merge, edge cases) kept as a checklist so
-they don't get forgotten milestone to milestone. Backed by MongoDB Atlas, so your
-plans persist and sync across any browser/device you open this on.
+**Project graph + memory for coding agents.** An MCP server and an agent skill that
+replace `PLAN.md` / `NOTES.md` / `TODO.md` files.
 
-## Setup (one time)
+Agents that keep project state in markdown pay twice: output tokens to write the files,
+input tokens to re-read them every session. Waypoint keeps the state as a graph in
+MongoDB and hands agents only the slice they need:
 
-1. Install dependencies:
-   ```
-   npm install
-   ```
-2. Copy the env template and fill in your Atlas connection string:
-   ```
-   cp .env.example .env
-   ```
-   Open `.env` and paste your real `mongodb+srv://...` URI from
-   Atlas → Database → Connect → Drivers (replace `<password>` with your DB user's password).
+| Instead of… | the agent does… | cost |
+|---|---|---|
+| reading PLAN.md + NOTES.md | `wp_brief` | ~100 tokens |
+| re-reading the plan to pick work | `wp_next claim:true` | ~20–200 tokens |
+| rewriting notes after a task | one `wp_write` with done + decision + follow-ups | a few lines |
+| grepping old notes | `wp_search q:"…"` | 5 one-line hits |
 
-## Run it
+The 8 tool definitions cost about 900 tokens in total (the previous 23-tool server was
+roughly 3.3k), and the size limits on titles/summaries keep agents terse.
 
+## How it models a project
+
+A flat graph of nodes with short ids (`t12`, `d3`):
+
+- **Work:** `group`, `task`, `question` — status `todo | doing | done | dropped`
+- **Memory:** `decision`, `fact`, `gotcha` — status `active | superseded`
+- **Edges:** `parent` (hierarchy), `deps` (must finish first), `relates`, `supersedes`
+
+`wp_next` returns the first task whose dependencies are done, plus those dependencies'
+results, the related decisions/gotchas (linked, same group, same files, same tags) and
+the files involved. Project-level `gates` (e.g. `lint`, `tests`) are shown with every
+task instead of being copied onto each one.
+
+## Tools
+
+| Tool | Purpose |
+|---|---|
+| `wp_project` | list / `use` / `create` a project; set `gates` |
+| `wp_brief` | session start: doing, ready, waiting, open questions, decisions, gotchas |
+| `wp_next` | next ready task with its context; `claim:true` marks it `doing` |
+| `wp_get` | read nodes by id (`full:true` adds body, `depth:1` adds children) |
+| `wp_search` | find tasks/memory by words |
+| `wp_write` | batched, all-or-nothing, retry-safe writes: `add` `set` `done` `drop` `link` |
+| `wp_plan` | import an outline (`# group`, `- task`, `[files: …]`, `[after: …]`) |
+| `wp_export` | render markdown or mermaid for humans — never needed for agent memory |
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env        # set MONGODB_URI (Atlas) — and JWT_SECRET for the web server
+npm test                    # 46 tests, no database needed
 ```
-npm start
+
+### Connect a project to Waypoint
+
+From the project whose agents should use it:
+
+```bash
+node /path/to/waypoint/bin/init.js --project my-app      # add --dry-run to preview
 ```
 
-Then open **http://localhost:5000** in your browser. That's it — the same server
-serves both the app and the API, so there's no CORS setup needed.
+This merges (never overwrites) into the project:
 
-## Using it
+- `.mcp.json` and `opencode.json` — the Waypoint MCP server (no secrets; it reads
+  `MONGODB_URI` from Waypoint's own `.env`)
+- `.claude/skills/waypoint/SKILL.md` — the agent skill
+- `.claude/settings.json` — a `SessionStart` hook that injects the brief, so the agent
+  starts with project state already in context
+- `AGENTS.md` (and `CLAUDE.md` if present) — a short pointer block
 
-1. **+ New plan** → paste the raw AI-generated plan text, pick Gemini or Groq, paste that provider's API key.
-2. It gets structured into Phase → Milestone → File/Task nodes, each with an auto-generated
-   checklist of small steps that are easy to skip when moving fast.
-3. Click any node to mark it Pending / In Progress / Done, check off steps, add notes,
-   or add your own child node if the AI missed something.
-4. Everything autosaves to MongoDB ~500ms after each edit (see the "Saving…" / "Saved to Atlas"
-   indicator in the top bar).
+Restart the agent, then once: `wp_project create:"my-app"`.
 
-## Notes
+Other MCP clients (Claude Desktop, Cursor, …): add a stdio server running
+`node /absolute/path/to/mcp-stdio.js` with `WAYPOINT_PROJECT=<name>` in its environment.
 
-- Gemini/Groq API keys are kept in your browser's localStorage only (never sent to your
-  own server) — they go straight from your browser to Google/Groq.
-- Plan and node data lives in MongoDB Atlas via this app's own `/api/projects` routes.
-- To deploy this somewhere (Render, Railway, a VPS) instead of running locally, just set
-  the `MONGODB_URI` and `PORT` environment variables there and run `npm start`.
+## Migrating existing projects
 
-## MCP (Model Context Protocol) Server
+Projects created in the old web UI keep their node tree in `Project.nodes`. Copy them
+into the graph (safe to re-run; the old data is untouched):
 
-Waypoint includes a built-in MCP server supporting both **STDIO** (for local clients like Claude/ChatGPT Desktop or Cursor) and **SSE** (for remote clients or custom LLMs).
+```bash
+node scripts/migrate.js            # dry run
+node scripts/migrate.js --apply
+```
 
-This allows you to connect an LLM directly to your Waypoint database so that the AI can list, read, update, or create your implementation plans dynamically during chat!
+Auto-generated per-task checklists are dropped (use `wp_project gates:[…]` instead), and
+the old `requirements.md` / `notes.md` workspace files are not imported — record what still
+matters as `decision` / `fact` nodes.
 
-### Available Tools
-- `list_projects`: Lists all projects (IDs, slugs, titles, and nodes count).
-- `get_project`: Gets the full mind-map tree of nodes, status, and checklist items.
-- `create_project`: Creates a new plan with a name and title.
-- `add_node`: Appends a node (phase, milestone, file, or task) to an existing plan.
-- `update_node_status`: Sets node status to `pending`, `progress`, or `done`.
-- `add_checklist_item`: Adds a task to a node's checklist.
-- `update_checklist_item`: Toggles checklist item completion.
-- `update_node_notes`: Updates node text notes.
+## Remote access (SSE)
 
----
+`npm start` also serves the MCP server over SSE at `/mcp/sse` and `/mcp/messages`
+(for remote or hosted agents). Every request needs a Waypoint JWT (`?token=` or
+`Authorization: Bearer`). Any valid user can read; writes need the `admin` role. Each SSE
+connection gets its own server instance and project selection.
 
-### Connecting to ChatGPT & Desktop LLMs
+## Web UI (legacy)
 
-#### 1. Via ChatGPT Desktop App / Claude Desktop (STDIO)
-To use Waypoint tools locally:
-1. Open your LLM's desktop app settings (e.g. ChatGPT Desktop -> Settings -> MCP Servers).
-2. Click **Add Server** and configure:
-   - **Type**: `STDIO`
-   - **Command**: `node`
-   - **Arguments**: `d:/planner/mcp-stdio.js` (Use absolute path to `mcp-stdio.js` in your workspace).
-   - **Environment Variables**: Set `MONGODB_URI` to your Atlas connection string (or it will load from the local `.env`).
+`npm start` → http://localhost:5000 still serves the original UI: paste an AI-generated plan,
+get a mind map with status and notes, stored in Atlas. It works on the old `Project.nodes`
+data and does not yet show the new graph/memory; agents' `wp_*` writes will not appear there
+until the UI is updated. The server-side LangGraph supervisor (`agent/graph.js`, Gemini/Groq)
+likewise still operates on the old node tree.
 
-*Alternatively, run `npm run mcp` to start the stdio server standalone.*
+## Deploying
 
-#### 2. Via Custom GPT Actions (SSE)
-You can connect ChatGPT Actions or remote tools to the SSE server:
-1. Start the server: `npm start` (or deploy to Vercel/Render).
-2. Expose the server to the internet using a tunnel (e.g., `ngrok http 5000`) if running locally.
-3. Configure the custom GPT Action using the following endpoints:
-   - **SSE Endpoint (GET)**: `https://<your-domain>/mcp/sse?token=<jwt-token>`
-   - **Messages Endpoint (POST)**: `https://<your-domain>/mcp/messages?token=<jwt-token>`
-4. **Security & Permissions**:
-   - Every request to the SSE endpoints must carry a valid Waypoint JWT token (passed as the `token` query parameter or in the `Authorization: Bearer <token>` header).
-   - Any user logged in with a valid token can view projects (`list_projects`, `get_project`).
-   - Modifying actions (creating projects, adding nodes, updating checklists, editing notes) are strictly restricted and require the user to have the `admin` role in Waypoint. Non-admin users attempting these operations will receive a `403 Forbidden` error.
+Set `MONGODB_URI`, `JWT_SECRET` (required when `NODE_ENV=production`) and `PORT`, then
+`npm start` (Render, Railway, a VPS) or use `vercel.json`. SSE long-lived connections may not
+suit serverless platforms; for local agents the stdio server is the simplest option.
 
+## Tests
+
+`npm test` runs unit tests for the graph engine, outline parser, tools, installer and
+migration, plus end-to-end MCP round-trips through the SDK's in-memory transport. The
+MongoDB layer (`lib/mongoStore.js`) is a thin adapter over the same interface; the tests
+use an in-memory store, so verify the Atlas path once with your own database
+(see "First run" below).
+
+## First run against Atlas (2 minutes)
+
+```bash
+node mcp-stdio.js     # should print: Waypoint MCP (stdio) ready
+```
+
+then from your agent: `wp_project create:"smoke"` → `wp_plan outline:"- a\n- b [after: a]"`
+→ `wp_next claim:true` → `wp_write ops:[{"op":"done","id":"t1"}]` → `wp_brief`.

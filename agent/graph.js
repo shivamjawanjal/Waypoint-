@@ -123,7 +123,7 @@ ${prevContext ? `## Previous Task Outputs (context chain)\n${prevContext}` : ''}
 2. Complete the task and report your output in Markdown.
 3. Update the checklist items as done where applicable.
 4. If you discover sub-tasks that need to be created, list them.
-5. Call \`submit_task_result\` via MCP when finished.
+5. When finished, report the result in Markdown. (Agents using Waypoint's MCP server record results with \`wp_write\`; see skills/waypoint/SKILL.md.)
 
 **Node ID:** \`${node.id}\`
 **Project ID:** \`${project._id}\`
