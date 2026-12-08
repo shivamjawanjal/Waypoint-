@@ -8,6 +8,7 @@ import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 
 import Project from './models/Project.js';
+import GraphNode from './models/GraphNode.js';
 import User from './models/User.js';
 import AgentRun from './models/AgentRun.js';
 import Skill from './models/Skill.js';
@@ -202,6 +203,7 @@ app.put('/api/projects/:id', authenticate, requireRole('admin'), async (req, res
 app.delete('/api/projects/:id', authenticate, requireRole('admin'), async (req, res) => {
   try {
     await Project.findByIdAndDelete(req.params.id);
+    await GraphNode.deleteMany({ projectId: req.params.id }); // don't leave orphaned graph/memory nodes
     res.json({ deleted: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
