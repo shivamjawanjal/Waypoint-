@@ -26,7 +26,9 @@ test('init writes MCP config, skill, hook and pointer — with no secrets', () =
   assert.equal(oc.mcp.waypoint.type, 'local');
   assert.deepEqual(oc.mcp.waypoint.command, ['node', path.join(ROOT, 'mcp-stdio.js')]);
 
-  assert.match(read(dir, '.claude/skills/waypoint/SKILL.md'), /^---\nname: waypoint/);
+  const skill = read(dir, '.claude/skills/waypoint/SKILL.md');
+  assert.match(skill, /^---\nname: waypoint/);
+  assert.ok(!skill.includes('\r'), 'installed skill is normalized to LF even if the source was checked out as CRLF');
   const hook = json(dir, '.claude/settings.json').hooks.SessionStart;
   assert.equal(hook.length, 1);
   assert.match(hook[0].hooks[0].command, /brief\.js" --project my-app$/);

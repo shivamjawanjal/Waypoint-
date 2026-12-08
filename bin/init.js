@@ -71,7 +71,8 @@ try {
   write(ocFile, json(oc), 'MCP server');
 
   // 3. Skill
-  const skillSrc = fs.readFileSync(path.join(WAYPOINT, 'skills', 'waypoint', 'SKILL.md'), 'utf8');
+  // Normalize to LF: on Windows git may have checked the source out with CRLF.
+  const skillSrc = fs.readFileSync(path.join(WAYPOINT, 'skills', 'waypoint', 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
   write(path.join(target, '.claude', 'skills', 'waypoint', 'SKILL.md'), skillSrc, 'agent skill');
 
   // 4. SessionStart hook (merged; replaces only our own previous entry)
